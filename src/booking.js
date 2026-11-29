@@ -314,7 +314,7 @@ ${opt.dark ? `:root{--ink:#F4F6FA;--mut:#98A2B6;--line:#222C40;--soft:#0A0F1C;--
 .grid button{color:#4A556D}.grid button.av{color:#BFD0FF}.slots button{color:#BFD0FF}.back,.done a{color:#9FBCFF}
 .err{color:#F2867E;background:rgba(242,134,126,.1)}.done .ok{background:rgba(93,187,131,.15);color:#5DBB83}
 .grid button:focus-visible,.slots button:focus-visible{outline-color:#9FBCFF}` : ""}
-${opt.embed ? `html,body{background:transparent}.wrap{max-width:none;padding:0}.card{grid-template-columns:1fr;min-height:0;box-shadow:none}.info,.foot{display:none}` : ""}
+${opt.embed ? `html,body{background:transparent}.wrap{max-width:none;padding:0}.card{grid-template-columns:1fr;min-height:0;box-shadow:none}.info,.foot{display:none}.grid button{width:100%;max-width:44px;justify-self:center}.form{max-width:640px}` : ""}
 </style></head><body><main class="wrap">${body}</main>${script}${opt.embed ? `<script>
 (function(){const post=(m)=>{try{parent.postMessage(m,"*")}catch(e){}};
 const h=()=>post({type:"biznify-booking:height",height:Math.ceil(document.documentElement.scrollHeight)});
