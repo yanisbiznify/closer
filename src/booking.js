@@ -240,7 +240,7 @@ api.get("/calendar/appointments", wrap(async (req, res) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DEFAULT_LOGO = (() => { try { return "data:image/svg+xml;base64," + fs.readFileSync(path.join(__dirname, "..", "public", "brand", "biznify-logo.svg")).toString("base64"); } catch { return null; } })();
 const svgData = (file) => { try { return "data:image/svg+xml;base64," + fs.readFileSync(path.join(__dirname, "..", "public", "brand", file)).toString("base64"); } catch { return null; } };
-const CAL_BRANDS = { artizo: { logo: svgData("artizo-logo.svg"), company: "Artizo", accent: "#2A5FF0" } };
+const CAL_BRANDS = { artizo: { logo: svgData("artizo-logo.svg"), company: "Artizo", accent: "#2A5FF0", font: "Geist" } };
 async function brand(cal) {
   if (cal && CAL_BRANDS[cal.brand]) return CAL_BRANDS[cal.brand];
   const r = await q(`SELECT value FROM settings WHERE key='billing'`);
@@ -248,16 +248,17 @@ async function brand(cal) {
   return { logo: b.logo || DEFAULT_LOGO, company: b.company || "Biznify", accent: /^#[0-9a-fA-F]{6}$/.test(b.accent || "") ? b.accent : "#1877F2" };
 }
 
-function shell(title, accent, body, script = "") {
+function shell(title, accent, body, script = "", opt = {}) {
+  const font = opt.font || "Inter";
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=${font === "Geist" ? "Geist:wght@400;500;600" : "Inter:wght@400;500;600;700"}&display=swap" rel="stylesheet">
 <style>
-:root{--a:${accent};--ink:#0B1220;--mut:#5B6475;--line:#E4E7EE;--soft:#F5F7FB}
-*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+:root{--a:${accent};--ink:#0B1220;--mut:#5B6475;--line:#E4E7EE;--soft:#F5F7FB;--card:#fff;--field:#fff;--f:${font}}
+*{box-sizing:border-box}body{margin:0;background:var(--soft);color:var(--ink);font:15px/1.55 var(--f),system-ui,-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:1040px;margin:0 auto;padding:40px 20px 60px}
-.card{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 1px 2px rgba(11,18,32,.04),0 12px 40px rgba(11,18,32,.06);display:grid;grid-template-columns:300px 1fr;overflow:hidden;min-height:540px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 1px 2px rgba(11,18,32,.04),0 12px 40px rgba(11,18,32,.06);display:grid;grid-template-columns:300px 1fr;overflow:hidden;min-height:540px}
 .info{padding:30px 28px;border-right:1px solid var(--line)}
 .logo{height:34px;width:auto;display:block;margin-bottom:26px}
 .info h1{font-size:22px;letter-spacing:-.02em;margin:0 0 12px;line-height:1.25}
@@ -268,34 +269,34 @@ function shell(title, accent, body, script = "") {
 .pick h2,.form h2{font-size:16px;margin:0 0 16px}
 .mhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .mhead b{font-size:15px}
-.nav{display:flex;gap:6px}.nav button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:16px;color:var(--ink)}
+.nav{display:flex;gap:6px}.nav button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:16px;color:var(--ink)}
 .nav button:disabled{opacity:.35;cursor:default}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
 .grid .dow{font-size:11.5px;color:var(--mut);font-weight:600;padding:6px 0}
-.grid button{aspect-ratio:1;border:0;border-radius:50%;background:none;font:500 14px Inter,system-ui,sans-serif;color:#B5BCC8;cursor:default}
-.grid button.av{background:color-mix(in srgb,var(--a) 10%,#fff);color:var(--a);cursor:pointer;font-weight:600}
-.grid button.av:hover{background:color-mix(in srgb,var(--a) 18%,#fff)}
+.grid button{aspect-ratio:1;border:0;border-radius:50%;background:none;font:500 14px var(--f),system-ui,sans-serif;color:#B5BCC8;cursor:default}
+.grid button.av{background:color-mix(in srgb,var(--a) 14%,var(--card));color:var(--a);cursor:pointer;font-weight:600}
+.grid button.av:hover{background:color-mix(in srgb,var(--a) 24%,var(--card))}
 .grid button.sel{background:var(--a);color:#fff}
 .grid button:focus-visible,.slots button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .tz{font-size:12.5px;color:var(--mut);margin-top:14px}
 .slots{display:flex;flex-direction:column;gap:8px;max-height:430px;overflow:auto;padding-right:4px}
 .slots .day{font-size:14px;font-weight:600;margin:0 0 6px}
-.slots button{border:1px solid color-mix(in srgb,var(--a) 45%,#fff);color:var(--a);background:#fff;border-radius:10px;padding:11px;font:600 14px Inter,system-ui,sans-serif;cursor:pointer}
-.slots button:hover{border-color:var(--a);background:color-mix(in srgb,var(--a) 6%,#fff)}
+.slots button{border:1px solid color-mix(in srgb,var(--a) 45%,var(--card));color:var(--a);background:var(--card);border-radius:10px;padding:11px;font:600 14px var(--f),system-ui,sans-serif;cursor:pointer}
+.slots button:hover{border-color:var(--a);background:color-mix(in srgb,var(--a) 10%,var(--card))}
 .empty{color:var(--mut);font-size:14px}
 .form{padding:28px 30px;max-width:560px}
-.back{background:none;border:0;color:var(--a);font:600 14px Inter,system-ui,sans-serif;cursor:pointer;padding:0;margin-bottom:14px}
+.back{background:none;border:0;color:var(--a);font:600 14px var(--f),system-ui,sans-serif;cursor:pointer;padding:0;margin-bottom:14px}
 .chosen{background:var(--soft);border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:18px}
 
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 label{display:block;font-size:13px;font-weight:600;margin:0 0 6px}
 .f{margin-bottom:14px}
-input,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:15px Inter,system-ui,sans-serif;color:var(--ink);background:#fff}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:15px var(--f),system-ui,sans-serif;color:var(--ink);background:var(--field)}
 input:focus,textarea:focus{outline:2px solid var(--a);outline-offset:0;border-color:transparent}
 textarea{min-height:80px;resize:vertical}
 .consent{display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:var(--mut);margin:4px 0 18px;font-weight:400}
 .consent input{width:18px;height:18px;margin-top:1px;flex:none}
-.go{width:100%;border:0;background:var(--a);color:#fff;border-radius:12px;padding:14px;font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
+.go{width:100%;border:0;background:var(--a);color:#fff;border-radius:12px;padding:14px;font:600 15px var(--f),system-ui,sans-serif;cursor:pointer}
 .go:disabled{opacity:.6}
 .err{color:#A12A2A;background:#FDECEC;border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 .done{padding:40px 34px;max-width:560px}
@@ -309,7 +310,17 @@ textarea{min-height:80px;resize:vertical}
 .foot{text-align:center;color:var(--mut);font-size:12px;margin-top:18px}
 @media (max-width:860px){.card{grid-template-columns:1fr}.info{border-right:0;border-bottom:1px solid var(--line)}.pick{grid-template-columns:1fr}.slots{max-height:none}.row{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
-</style></head><body><main class="wrap">${body}</main>${script}</body></html>`;
+${opt.dark ? `:root{--ink:#F4F6FA;--mut:#98A2B6;--line:#222C40;--soft:#0A0F1C;--card:#121A2B;--field:#0A0F1C;color-scheme:dark}
+.grid button{color:#4A556D}.grid button.av{color:#BFD0FF}.slots button{color:#BFD0FF}.back,.done a{color:#9FBCFF}
+.err{color:#F2867E;background:rgba(242,134,126,.1)}.done .ok{background:rgba(93,187,131,.15);color:#5DBB83}
+.grid button:focus-visible,.slots button:focus-visible{outline-color:#9FBCFF}` : ""}
+${opt.embed ? `html,body{background:transparent}.wrap{max-width:none;padding:0}.card{grid-template-columns:1fr;min-height:0;box-shadow:none}.info,.foot{display:none}` : ""}
+</style></head><body><main class="wrap">${body}</main>${script}${opt.embed ? `<script>
+(function(){const post=(m)=>{try{parent.postMessage(m,"*")}catch(e){}};
+const h=()=>post({type:"biznify-booking:height",height:Math.ceil(document.documentElement.scrollHeight)});
+new ResizeObserver(h).observe(document.body);window.addEventListener("load",h);h();
+document.addEventListener("click",(ev)=>{const a=ev.target.closest&&ev.target.closest("a[href]");if(a&&!a.target)a.target="_blank";},true);})();
+</script>` : ""}</body></html>`;
 }
 
 const ICONS = {
@@ -317,7 +328,7 @@ const ICONS = {
   video: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg>`,
 };
 
-function bookingPage(cal, br, manage) {
+function bookingPage(cal, br, manage, opt = {}) {
   const dur = cal.duration_min >= 60 && cal.duration_min % 60 === 0 ? `${cal.duration_min / 60} h` : `${cal.duration_min} min`;
   const body = `<article class="card" aria-label="${esc(cal.name)}">
     <aside class="info">
@@ -390,6 +401,7 @@ function form(err){
   $("#fn").focus();
 }
 function done(j){
+  try{if(parent!==window)parent.postMessage({type:"biznify-booking:booked",start:j.start,moved:!!j.moved},"*")}catch(_){}
   app.innerHTML=\`<div class="done"><div class="ok" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></div>
     <h2>\${j.moved?"Rendez-vous déplacé":"C'est réservé !"}</h2><p>\${e(j.moved?"Votre nouveau créneau est confirmé.":C.thanks)}</p>
     <div class="box"><b>\${e(fmtD(j.start))}</b> à <b>\${fmtT(j.start)}</b> (heure de Paris)\${j.meet?'<br>Visio : <a href="'+e(j.meet)+'">'+e(j.meet)+'</a>':""}</div>
@@ -406,7 +418,7 @@ async function confirmMove(){
 function alertBox(msg){app.insertAdjacentHTML("afterbegin",'<div class="err" role="alert" style="margin:20px 30px 0">'+e(msg||"Erreur")+'</div>');load();}
 load();
 </script>`;
-  return shell(`${cal.name} — ${br.company}`, br.accent, body, script);
+  return shell(`${cal.name} — ${br.company}`, br.accent, body, script, { ...opt, font: br.font });
 }
 
 function managePage(a, cal, br) {
@@ -486,7 +498,7 @@ function publicRoutes() {
     let manage = null;
     if (req.query.m) manage = (await q(`SELECT * FROM appointments WHERE manage_token=$1 AND calendar_id=$2 AND status <> 'annule'`, [String(req.query.m), cal.id])).rows[0] || null;
     res.setHeader("Cache-Control", "no-store");
-    res.send(bookingPage(cal, await brand(cal), manage));
+    res.send(bookingPage(cal, await brand(cal), manage, { embed: req.query.embed === "1", dark: req.query.theme === "dark" }));
   }));
   r.get("/r/:slug/slots", wrap(async (req, res) => {
     const cal = (await q(`SELECT * FROM booking_calendars WHERE slug=$1 AND active`, [req.params.slug])).rows[0];
