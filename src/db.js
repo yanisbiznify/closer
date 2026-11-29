@@ -281,6 +281,7 @@ async function migrateAutomations() {
       ghl_id        TEXT,
       created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE booking_calendars ADD COLUMN IF NOT EXISTS brand TEXT;
     ALTER TABLE appointments ADD COLUMN IF NOT EXISTS calendar_id INTEGER REFERENCES booking_calendars(id) ON DELETE SET NULL;
     ALTER TABLE appointments ADD COLUMN IF NOT EXISTS manage_token TEXT;
     ALTER TABLE appointments ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'app';

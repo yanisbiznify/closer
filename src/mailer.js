@@ -32,7 +32,10 @@ async function saveNotif(b) {
   await q(`INSERT INTO settings (key, value) VALUES ('notifications', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   return next;
 }
-async function brand() {
+// marques de calendrier (page de réservation et emails envoyés au prospect)
+const CAL_BRANDS = { artizo: { company: "Artizo", short: "Artizo", accent: "#2A5FF0", website: "", registration: "", address: "", logoPath: "/email/logo-artizo.png", from: "d'Artizo" } };
+async function brand(key) {
+  if (key && CAL_BRANDS[key]) return CAL_BRANDS[key];
   const r = await q(`SELECT value FROM settings WHERE key='billing'`);
   const b = r.rows[0] ? r.rows[0].value : {};
   return {
@@ -107,9 +110,9 @@ function infoBox(rows) {
     ${rows.filter((r) => r && r[1]).map(([k, v, isLink]) => `<div style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#0B1220"><span style="color:#5B6475">${esc(k)}</span><br><b style="font-weight:600">${isLink ? `<a href="${esc(v)}" style="color:#0B1220">${esc(v)}</a>` : esc(v)}</b></div>`).join("")}
   </td></tr></table>`;
 }
-async function layout({ preheader = "", title, intro, html = "", text = "", rows, cta, secondary, note, audience = "client" }) {
-  const b = await brand();
-  const logo = `${base()}/email/logo.png`;
+async function layout({ preheader = "", title, intro, html = "", text = "", rows, cta, secondary, note, audience = "client", brandKey = null }) {
+  const b = await brand(audience === "client" ? brandKey : null);
+  const logo = `${base()}${b.logoPath || "/email/logo.png"}`;
   const body = `${title ? `<h1 style="margin:0 0 14px;font:700 22px/1.3 Inter,Segoe UI,Helvetica,Arial,sans-serif;color:#0B1220;letter-spacing:-.01em">${esc(title)}</h1>` : ""}
     ${intro ? textToHtml(intro) : ""}${html}${text ? textToHtml(text) : ""}
     ${rows ? infoBox(rows) : ""}
@@ -118,7 +121,7 @@ async function layout({ preheader = "", title, intro, html = "", text = "", rows
     ${note ? `<p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#5B6475">${esc(note)}</p>` : ""}`;
   const footer = audience === "owner"
     ? `Notification Biznify · <a href="${base()}/#settings" style="color:#5B6475">Gérer les notifications</a>`
-    : `${esc(b.company)}${b.registration ? " · " + esc(b.registration) : ""}<br><a href="https://${esc(b.website.replace(/^https?:\/\//, ""))}" style="color:#5B6475">${esc(b.website.replace(/^https?:\/\//, ""))}</a>`;
+    : `${esc(b.company)}${b.registration ? " · " + esc(b.registration) : ""}${b.website ? `<br><a href="https://${esc(b.website.replace(/^https?:\/\//, ""))}" style="color:#5B6475">${esc(b.website.replace(/^https?:\/\//, ""))}</a>` : ""}`;
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(title || b.short)}</title></head>
 <body style="margin:0;padding:0;background:#F5F7FB;font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif">
 <span style="display:none!important;opacity:0;color:transparent;height:0;width:0;overflow:hidden">${esc(preheader)}</span>
@@ -137,6 +140,8 @@ function plain({ title, intro = "", text = "", rows = [], cta, note }) {
 }
 async function sendTemplate(to, subject, t, opts = {}) {
   const html = await layout(t);
+  const cb = t.audience !== "owner" && t.brandKey && CAL_BRANDS[t.brandKey];
+  if (cb && !opts.fromName) { const s = await getSettings(); opts = { ...opts, fromName: `${s.prenom || "Yanis"} ${cb.from}` }; }
   return send({ to, subject, html, text: plain(t), ...opts });
 }
 
@@ -163,7 +168,7 @@ async function bookingCreated(a, lead, cal) {
   if (n.client.booking_confirm && a.attendee_email) {
     await sendTemplate(a.attendee_email, `Confirmé : ${calName}, ${fmtWhen(a.start_at).toLowerCase()}`, {
       preheader: `Votre rendez-vous ${fmtWhen(a.start_at)} (heure de Paris)`,
-      title: "Votre rendez-vous est confirmé",
+      title: "Votre rendez-vous est confirmé", brandKey: cal && cal.brand,
       intro: `Bonjour ${firstName(lead)},\n\nMerci pour votre réservation. Voici le récapitulatif de notre rendez-vous.`,
       rows: [["Rendez-vous", calName], ["Date", `${fmtWhen(a.start_at)} (heure de Paris)`], a.meet_url ? ["Visio Google Meet", a.meet_url, true] : null],
       cta: a.meet_url ? { label: "Rejoindre la visio", url: a.meet_url } : null,
@@ -190,14 +195,14 @@ async function bookingChanged(a, lead, cal, kind, newStart) {
   if (n.client.booking_change && a.attendee_email) {
     if (kind === "moved") {
       await sendTemplate(a.attendee_email, `Rendez-vous déplacé : ${fmtWhen(newStart).toLowerCase()}`, {
-        title: "Votre rendez-vous a bien été déplacé",
+        title: "Votre rendez-vous a bien été déplacé", brandKey: cal && cal.brand,
         intro: `Bonjour ${firstName(lead)},\n\nC'est noté, voici votre nouveau créneau.`,
         rows: [["Rendez-vous", calName], ["Nouvelle date", `${fmtWhen(newStart)} (heure de Paris)`], a.meet_url ? ["Visio Google Meet", a.meet_url, true] : null],
         cta: a.meet_url ? { label: "Rejoindre la visio", url: a.meet_url } : null,
       });
     } else {
       await sendTemplate(a.attendee_email, "Votre rendez-vous est annulé", {
-        title: "Rendez-vous annulé",
+        title: "Rendez-vous annulé", brandKey: cal && cal.brand,
         intro: `Bonjour ${firstName(lead)},\n\nVotre rendez-vous du ${fmtWhen(a.start_at).toLowerCase()} est bien annulé.`,
         cta: cal && cal.active ? { label: "Choisir un nouveau créneau", url: tw.bookingLink(cal.slug) } : null,
         note: "Vous pouvez reprendre rendez-vous quand vous voulez.",
@@ -382,7 +387,7 @@ api.post("/notifications/test", wrap(async (req, res) => {
     const cal = { name: "Biznify - Turn Leads into Sales", slug: "biznifymeeting", active: true };
     if (kind === "client_booking") {
       const n = await getNotif(); const saved = n.owner.booking; n.owner.booking = false;
-      await sendTemplate(to, `[Test] Confirmé : ${cal.name}`, { preheader: "Exemple d'email reçu par ton prospect", title: "Votre rendez-vous est confirmé", intro: "Bonjour Paul,\n\nMerci pour votre réservation. Voici le récapitulatif de notre rendez-vous.", rows: [["Rendez-vous", cal.name], ["Date", `${fmtWhen(a.start_at)} (heure de Paris)`], ["Visio Google Meet", a.meet_url, true]], cta: { label: "Rejoindre la visio", url: a.meet_url }, secondary: `<a href="#" style="color:#0B1220">Ajouter à mon agenda</a> &nbsp;·&nbsp; <a href="#" style="color:#0B1220">Déplacer ou annuler</a>`, note: "Un empêchement ? Utilisez le lien ci-dessus pour choisir un autre créneau, ou répondez simplement à cet email." });
+      await sendTemplate(to, `[Test] Confirmé : ${cal.name}`, { preheader: "Exemple d'email reçu par ton prospect", title: "Votre rendez-vous est confirmé", brandKey: cal && cal.brand, intro: "Bonjour Paul,\n\nMerci pour votre réservation. Voici le récapitulatif de notre rendez-vous.", rows: [["Rendez-vous", cal.name], ["Date", `${fmtWhen(a.start_at)} (heure de Paris)`], ["Visio Google Meet", a.meet_url, true]], cta: { label: "Rejoindre la visio", url: a.meet_url }, secondary: `<a href="#" style="color:#0B1220">Ajouter à mon agenda</a> &nbsp;·&nbsp; <a href="#" style="color:#0B1220">Déplacer ou annuler</a>`, note: "Un empêchement ? Utilisez le lien ci-dessus pour choisir un autre créneau, ou répondez simplement à cet email." });
       n.owner.booking = saved;
     } else if (kind === "owner_booking") {
       await sendTemplate(to, "[Test] Nouveau RDV : Paul Martin (Martin Climatisation)", { audience: "owner", title: "Nouveau rendez-vous réservé", intro: `Paul Martin vient de réserver sur « ${cal.name} ».`, rows: [["Quand (heure de Paris)", fmtWhen(a.start_at)], ["Chez toi", fmtWhen(a.start_at, await ownerTz())], ["Entreprise", sample.company], ["Téléphone", sample.phone], ["Message", a.notes], ["Google Meet", a.meet_url, true]], cta: { label: "Ouvrir Biznify", url: `${base()}/` } });
@@ -398,6 +403,12 @@ const fs = require("fs");
 const path = require("path");
 const LOGO = (() => { try { return fs.readFileSync(path.join(__dirname, "..", "public", "brand", "biznify-logo.png")); } catch { return null; } })();
 const publicRoutes = express.Router();
+const ARTIZO_LOGO = (() => { try { return fs.readFileSync(path.join(__dirname, "..", "public", "brand", "artizo-logo.png")); } catch { return null; } })();
+publicRoutes.get("/email/logo-artizo.png", (req, res) => {
+  if (!ARTIZO_LOGO) return res.status(404).end();
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.type("png").send(ARTIZO_LOGO);
+});
 publicRoutes.get("/email/logo.png", wrap(async (req, res) => {
   const r = await q(`SELECT value FROM settings WHERE key='billing'`);
   const logo = r.rows[0] && r.rows[0].value && r.rows[0].value.logo;

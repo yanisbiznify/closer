@@ -41,6 +41,9 @@ function cleanHours(h) {
   }
   return out;
 }
+// marques possibles pour la page de réservation (vide = la marque de l'entreprise, Biznify)
+const BOOKING_BRANDS = ["artizo"];
+
 function cleanCalendar(b) {
   b = b || {};
   const int = (v, min, max, def) => { const n = Math.round(Number(v)); return isNaN(n) ? def : Math.max(min, Math.min(max, n)); };
@@ -62,6 +65,7 @@ function cleanCalendar(b) {
     color: /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : "#1877F2",
     meet: b.meet !== false,
     active: b.active !== false,
+    brand: BOOKING_BRANDS.includes(b.brand) ? b.brand : null,
   };
 }
 
@@ -197,17 +201,17 @@ api.get("/booking/calendars", wrap(async (req, res) => {
 api.post("/booking/calendars", wrap(async (req, res) => {
   const c = cleanCalendar(req.body);
   try {
-    const r = await q(`INSERT INTO booking_calendars (slug, name, description, duration_min, interval_min, buffer_min, notice_hours, days_ahead, max_per_day, hours, timezone, event_title, thanks, consent, color, meet, active, ghl_id)
-                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
-      [c.slug, c.name, c.description, c.duration_min, c.interval_min, c.buffer_min, c.notice_hours, c.days_ahead, c.max_per_day, c.hours, c.timezone, c.event_title, c.thanks, c.consent, c.color, c.meet, c.active, str(req.body.ghl_id, 60) || null]);
+    const r = await q(`INSERT INTO booking_calendars (slug, name, description, duration_min, interval_min, buffer_min, notice_hours, days_ahead, max_per_day, hours, timezone, event_title, thanks, consent, color, meet, active, ghl_id, brand)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
+      [c.slug, c.name, c.description, c.duration_min, c.interval_min, c.buffer_min, c.notice_hours, c.days_ahead, c.max_per_day, c.hours, c.timezone, c.event_title, c.thanks, c.consent, c.color, c.meet, c.active, str(req.body.ghl_id, 60) || null, c.brand]);
     res.json({ calendar: withUrl(r.rows[0]) });
   } catch (e) { if (e.code === "23505") return res.status(409).json({ error: "Ce lien est déjà utilisé par un autre calendrier" }); throw e; }
 }));
 api.put("/booking/calendars/:id", wrap(async (req, res) => {
   const c = cleanCalendar(req.body);
   try {
-    const r = await q(`UPDATE booking_calendars SET slug=$2, name=$3, description=$4, duration_min=$5, interval_min=$6, buffer_min=$7, notice_hours=$8, days_ahead=$9, max_per_day=$10, hours=$11, event_title=$12, thanks=$13, consent=$14, color=$15, meet=$16, active=$17 WHERE id=$1 RETURNING *`,
-      [req.params.id, c.slug, c.name, c.description, c.duration_min, c.interval_min, c.buffer_min, c.notice_hours, c.days_ahead, c.max_per_day, c.hours, c.event_title, c.thanks, c.consent, c.color, c.meet, c.active]);
+    const r = await q(`UPDATE booking_calendars SET slug=$2, name=$3, description=$4, duration_min=$5, interval_min=$6, buffer_min=$7, notice_hours=$8, days_ahead=$9, max_per_day=$10, hours=$11, event_title=$12, thanks=$13, consent=$14, color=$15, meet=$16, active=$17, brand=$18 WHERE id=$1 RETURNING *`,
+      [req.params.id, c.slug, c.name, c.description, c.duration_min, c.interval_min, c.buffer_min, c.notice_hours, c.days_ahead, c.max_per_day, c.hours, c.event_title, c.thanks, c.consent, c.color, c.meet, c.active, c.brand]);
     if (!r.rows[0]) return res.status(404).json({ error: "Calendrier introuvable" });
     res.json({ calendar: withUrl(r.rows[0]) });
   } catch (e) { if (e.code === "23505") return res.status(409).json({ error: "Ce lien est déjà utilisé par un autre calendrier" }); throw e; }
@@ -235,7 +239,10 @@ api.get("/calendar/appointments", wrap(async (req, res) => {
 /* ---------- Pages publiques ---------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DEFAULT_LOGO = (() => { try { return "data:image/svg+xml;base64," + fs.readFileSync(path.join(__dirname, "..", "public", "brand", "biznify-logo.svg")).toString("base64"); } catch { return null; } })();
-async function brand() {
+const svgData = (file) => { try { return "data:image/svg+xml;base64," + fs.readFileSync(path.join(__dirname, "..", "public", "brand", file)).toString("base64"); } catch { return null; } };
+const CAL_BRANDS = { artizo: { logo: svgData("artizo-logo.svg"), company: "Artizo", accent: "#2A5FF0" } };
+async function brand(cal) {
+  if (cal && CAL_BRANDS[cal.brand]) return CAL_BRANDS[cal.brand];
   const r = await q(`SELECT value FROM settings WHERE key='billing'`);
   const b = r.rows[0] ? r.rows[0].value : {};
   return { logo: b.logo || DEFAULT_LOGO, company: b.company || "Biznify", accent: /^#[0-9a-fA-F]{6}$/.test(b.accent || "") ? b.accent : "#1877F2" };
@@ -433,7 +440,7 @@ function publicRoutes() {
     if (!a) return res.status(404).send(shell("Rendez-vous introuvable", "#1877F2", `<p>Ce lien n'est plus valable.</p>`));
     const cal = a.calendar_id ? (await q(`SELECT * FROM booking_calendars WHERE id=$1`, [a.calendar_id])).rows[0] : null;
     res.setHeader("Cache-Control", "no-store");
-    res.send(managePage(a, cal, await brand()));
+    res.send(managePage(a, cal, await brand(cal)));
   }));
   r.post("/r/m/:token/cancel", express.urlencoded({ extended: false }), wrap(async (req, res) => {
     const a = (await q(`SELECT * FROM appointments WHERE manage_token=$1`, [req.params.token])).rows[0];
@@ -479,7 +486,7 @@ function publicRoutes() {
     let manage = null;
     if (req.query.m) manage = (await q(`SELECT * FROM appointments WHERE manage_token=$1 AND calendar_id=$2 AND status <> 'annule'`, [String(req.query.m), cal.id])).rows[0] || null;
     res.setHeader("Cache-Control", "no-store");
-    res.send(bookingPage(cal, await brand(), manage));
+    res.send(bookingPage(cal, await brand(cal), manage));
   }));
   r.get("/r/:slug/slots", wrap(async (req, res) => {
     const cal = (await q(`SELECT * FROM booking_calendars WHERE slug=$1 AND active`, [req.params.slug])).rows[0];
@@ -505,4 +512,4 @@ function publicRoutes() {
   return r;
 }
 
-module.exports = { api, publicRoutes, slotsFor, cleanCalendar, DEFAULT_HOURS, stopRunsFor };
+module.exports = { api, publicRoutes, slotsFor, cleanCalendar, DEFAULT_HOURS, stopRunsFor, BOOKING_BRANDS };

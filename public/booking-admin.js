@@ -60,6 +60,8 @@ function openCalendarEditor(c) {
         <div class="field"><label for="bce-title">Titre de l'événement dans ton agenda</label><input id="bce-title" value="${esc(c.event_title || "")}" placeholder="${esc((c.name || "RDV") + " · {nom}")}"></div>
         <div class="field"><label for="bce-color">Couleur</label><input id="bce-color" type="color" value="${esc(c.color)}" style="height:38px;padding:4px"></div>
       </div>
+      <div class="field"><label for="bce-brand">Marque affichée au prospect (page de réservation et emails)</label>
+        <select id="bce-brand"><option value="" ${!c.brand ? "selected" : ""}>Biznify (par défaut)</option><option value="artizo" ${c.brand === "artizo" ? "selected" : ""}>Artizo</option></select></div>
       <div class="field"><label for="bce-thanks">Message après la réservation</label><textarea id="bce-thanks" style="min-height:58px">${esc(c.thanks || "")}</textarea></div>
       <div class="field"><label for="bce-consent">Case d'accord à cocher (vide = pas de case)</label><textarea id="bce-consent" style="min-height:58px">${esc(c.consent || "")}</textarea></div>
       <label class="au-opt"><input type="checkbox" id="bce-meet" ${c.meet ? "checked" : ""}> Créer un lien Google Meet pour chaque RDV</label>
@@ -72,7 +74,7 @@ function openCalendarEditor(c) {
         duration_min: $("#bce-dur").value, interval_min: $("#bce-int").value, buffer_min: $("#bce-buf").value, notice_hours: $("#bce-notice").value,
         days_ahead: $("#bce-ahead").value, max_per_day: $("#bce-max").value || null, hours, color: $("#bce-color").value,
         event_title: $("#bce-title").value.trim(), thanks: $("#bce-thanks").value.trim(), consent: $("#bce-consent").value.trim(),
-        meet: $("#bce-meet").checked, active: $("#bce-active").checked,
+        meet: $("#bce-meet").checked, active: $("#bce-active").checked, brand: $("#bce-brand").value || null,
       };
       if (!body.name) { toast("Donne un nom au calendrier"); return false; }
       const r = isNew ? await api("/booking/calendars", { method: "POST", body: JSON.stringify(body) }) : await api(`/booking/calendars/${c.id}`, { method: "PUT", body: JSON.stringify(body) });
