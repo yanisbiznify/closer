@@ -140,7 +140,7 @@ function renderPhone() {
     <div class="ph-t"><b>${esc(pTitle(l))}</b><span>${esc([l.company && l.name ? l.name : "", pFmtPhone(l.phone)].filter(Boolean).join(", "))}</span></div>
     ${P.phase === "incall" ? `<span class="ph-live" id="ph-timer">${pClock()}</span>` : ""}
     <button class="btn quiet ph-ic" id="ph-min" aria-label="${P.min ? "Agrandir" : "Réduire"}">${P.min ? "▴" : "▾"}</button>
-    ${P.phase === "setup" || (P.phase === "wrap" && !(P.inbound && !l.id)) ? `<button class="btn quiet ph-ic" id="ph-x" aria-label="Fermer">✕</button>` : ""}
+    ${P.phase === "setup" || (P.phase === "wrap" && !!l.id) ? `<button class="btn quiet ph-ic" id="ph-x" aria-label="Fermer">✕</button>` : ""}
   </div>`;
   let body = "";
   if (P.phase === "ringing") {
@@ -148,7 +148,7 @@ function renderPhone() {
       <div class="ph-state"><span class="live"></span>Appel entrant${l.id ? "" : " · numéro inconnu"}</div>
       <div class="ph-ans"><button class="ph-c end" id="ph-decline">${P_ICON_END}<span>Refuser</span></button><button class="ph-c ok" id="ph-accept">${P_ICON_CALL}<span>Répondre</span></button></div>
     </div>`;
-  } else if (P.phase === "wrap" && P.inbound && !l.id) {
+  } else if (P.phase === "wrap" && !l.id) {
     body = `<div class="ph-b"><div class="ph-state">Appel terminé${P.t0 ? `, ${pClock()}` : ""}</div>
       <p class="small muted" style="margin:0 0 10px">Ce numéro n'est pas dans tes prospects.</p>
       <div class="field" style="margin:0 0 8px"><input id="ph-newname" placeholder="Nom ou entreprise"></div>
