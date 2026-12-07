@@ -13,7 +13,7 @@ async function cfg() {
   return { ...DEFAULTS, ...(r.rows[0] ? r.rows[0].value : {}) };
 }
 async function save(v) {
-  await q(`INSERT INTO settings (key, value) VALUES ('incoming', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
+  await q(`INSERT INTO settings (key, value) VALUES ('incoming', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [v]);
 }
 async function findNumber() {
   const nums = await tw.client().incomingPhoneNumbers.list({ phoneNumber: config.twilioCallerId, limit: 1 });

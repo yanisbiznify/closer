@@ -24,7 +24,7 @@ async function keys() {
   let v = r.rows[0] && r.rows[0].value;
   if (!v || !v.publicKey) {
     v = webpush.generateVAPIDKeys();
-    await q(`INSERT INTO settings (key, value) VALUES ('webpush', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
+    await q(`INSERT INTO settings (key, value) VALUES ('webpush', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [v]);
   }
   webpush.setVapidDetails("mailto:contact@biznify.pro", v.publicKey, v.privateKey);
   vapid = v;
@@ -97,7 +97,7 @@ api.put("/today/goals", wrap(async (req, res) => {
   const next = { ...cur };
   if (b.callGoal !== undefined) next.callGoal = Math.max(1, Math.min(300, Math.round(Number(b.callGoal) || 30)));
   if (b.rdvGoal !== undefined) next.rdvGoal = Math.max(1, Math.min(30, Math.round(Number(b.rdvGoal) || 2)));
-  await q(`INSERT INTO settings (key, value) VALUES ('mobile', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
+  await q(`INSERT INTO settings (key, value) VALUES ('mobile', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   res.json(next);
 }));
 api.post("/tasks/:id/done-quick", wrap(async (req, res) => { await q(`UPDATE tasks SET done_at=now() WHERE id=$1`, [req.params.id]); res.json({ ok: true }); }));

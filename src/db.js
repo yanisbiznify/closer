@@ -10,7 +10,43 @@ const pool = new Pool({
   max: 5,
 });
 
-const q = (text, params) => pool.query(text, params);
+const tenancy = require("./tenancy");
+
+// Rôle Postgres soumis à la Row Level Security (voir tenancy.js), activé après la migration
+let tenantRole = false;
+
+/**
+ * Requête SQL dans le contexte de compte courant (tenancy.withAccount / asSystem).
+ * La connexion reçoit le compte via app.account_id ; Postgres filtre alors chaque table.
+ * Le mode n'est renvoyé au serveur que s'il change pour cette connexion.
+ */
+async function q(text, params) {
+  const acct = tenancy.effectiveAccount();
+  const mode = acct === null ? "system" : `a${acct}`;
+  const client = await pool.connect();
+  try {
+    if (client.__mode !== mode) {
+      client.__mode = null;
+      await client.query(
+        acct === null
+          ? `${tenantRole ? "RESET ROLE; " : ""}SELECT set_config('app.bypass','on',false), set_config('app.account_id','',false)`
+          : `${tenantRole ? `SET ROLE ${tenancy.ROLE}; ` : ""}SELECT set_config('app.bypass','off',false), set_config('app.account_id','${acct}',false)`
+      );
+      client.__mode = mode;
+    }
+    return await client.query(text, params);
+  } finally {
+    client.release();
+  }
+}
+
+// Migration multi-comptes : à lancer en dernier, en mode système
+async function migrateTenancy() {
+  const r = await tenancy.asSystem(() => tenancy.migrate(q));
+  // les migrations tournent en mode système : les connexions ouvertes n'ont jamais pris le rôle, rien à réinitialiser
+  tenantRole = r.roleOk;
+  return r;
+}
 
 async function migrate() {
   await q(`
@@ -345,7 +381,7 @@ async function getSettings() {
   const r = await q(`SELECT value FROM settings WHERE key='main'`);
   if (!r.rows.length) {
     const s = { ...DEFAULT_SETTINGS, autoSince: new Date().toISOString() };
-    await q(`INSERT INTO settings (key, value) VALUES ('main', $1) ON CONFLICT (key) DO NOTHING`, [s]);
+    await q(`INSERT INTO settings (key, value) VALUES ('main', $1) ON CONFLICT (account_id, key) DO NOTHING`, [s]);
     return s;
   }
   return { ...DEFAULT_SETTINGS, ...r.rows[0].value };
@@ -356,10 +392,10 @@ async function saveSettings(patch) {
   const next = { ...cur, ...patch };
   if (patch.autoAnalyze && !cur.autoAnalyze) next.autoSince = new Date().toISOString();
   await q(
-    `INSERT INTO settings (key, value) VALUES ('main', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
+    `INSERT INTO settings (key, value) VALUES ('main', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`,
     [next]
   );
   return next;
 }
 
-module.exports = { pool, q, migrate, getSettings, saveSettings };
+module.exports = { pool, q, migrate, migrateTenancy, getSettings, saveSettings };

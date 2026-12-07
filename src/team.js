@@ -2,6 +2,7 @@
 const crypto = require("crypto");
 const express = require("express");
 const { q } = require("./db");
+const tenancy = require("./tenancy");
 
 const FEATURES = [
   { key: "dashboard", label: "Tableau de bord", desc: "Vue d'ensemble, activité et chiffre du mois", views: ["dashboard"] },
@@ -100,18 +101,19 @@ const cleanPerms = (role, perms) => {
 };
 const serialize = (u) => ({ id: u.id, name: u.name, email: u.email, role: u.role, perms: u.role === "admin" ? KEYS : u.perms || [], active: u.active, lastLogin: u.last_login, createdAt: u.created_at });
 
+// Connexion et chargement de session : recherche sur tous les comptes (l'email est unique dans toute l'app)
 async function findForLogin(email, password) {
-  const r = await q(`SELECT * FROM app_users WHERE lower(email)=lower($1)`, [String(email || "").trim()]);
+  const r = await tenancy.asSystem(() => q(`SELECT * FROM app_users WHERE lower(email)=lower($1)`, [String(email || "").trim()]));
   const u = r.rows[0];
   if (!u || !u.active || !checkPass(password, u.pass_hash)) { if (!u) checkPass(password, hashPass("x")); return null; }
-  await q(`UPDATE app_users SET last_login=now() WHERE id=$1`, [u.id]);
+  await tenancy.asSystem(() => q(`UPDATE app_users SET last_login=now() WHERE id=$1`, [u.id]));
   return u;
 }
 async function load(id, ver) {
-  const r = await q(`SELECT * FROM app_users WHERE id=$1`, [id]);
+  const r = await tenancy.asSystem(() => q(`SELECT * FROM app_users WHERE id=$1`, [id]));
   const u = r.rows[0];
   if (!u || !u.active || Number(u.ver) !== Number(ver)) return null;
-  return { ...serialize(u), owner: false };
+  return { ...serialize(u), owner: false, accountId: u.account_id };
 }
 
 /* ---------- API (réservée à « Gérer l'équipe ») ---------- */

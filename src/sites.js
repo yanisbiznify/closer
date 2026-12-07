@@ -120,7 +120,7 @@ async function cfConnect(raw) {
   // droit d'écriture : un nom de projet volontairement invalide renvoie une erreur de validation si le jeton peut publier, une erreur d'authentification sinon
   try { await cf("POST", `/accounts/${acc.id}/pages/projects`, { name: "Biznify Test Droits!", production_branch: "main" }, { token }); }
   catch (e) { if (isAuthErr(e)) throw new Error(PERM_MSG); }
-  await q(`INSERT INTO settings (key, value) VALUES ('cloudflare', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`,
+  await q(`INSERT INTO settings (key, value) VALUES ('cloudflare', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`,
     [{ sealed: seal(token), accountId: acc.id, accountName: acc.name, connectedAt: new Date().toISOString() }]);
   return cfStatus();
 }

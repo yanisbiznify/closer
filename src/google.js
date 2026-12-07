@@ -17,7 +17,7 @@ async function getStore() {
   return r.rows[0] ? r.rows[0].value : {};
 }
 async function setStore(v) {
-  await q(`INSERT INTO settings (key, value) VALUES ('google', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
+  await q(`INSERT INTO settings (key, value) VALUES ('google', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [v]);
 }
 
 function sign(v) { return crypto.createHmac("sha256", config.sessionSecret || "x").update(v).digest("base64url"); }

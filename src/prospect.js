@@ -193,7 +193,7 @@ api.post("/prospect/apify/connect", wrap(async (req, res) => {
   if (!/^apify_api_[A-Za-z0-9]{20,}$/.test(tok)) return res.status(400).json({ error: "Colle le jeton API Apify (il commence par apify_api_)" });
   let me;
   try { me = await apify("GET", "/users/me", null, tok); } catch { return res.status(400).json({ error: "Apify refuse ce jeton : vérifie que tu l'as copié en entier" }); }
-  await q(`INSERT INTO settings (key, value) VALUES ('apify', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [{ sealed: seal(tok), username: me.username || me.email || null, connectedAt: new Date().toISOString() }]);
+  await q(`INSERT INTO settings (key, value) VALUES ('apify', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [{ sealed: seal(tok), username: me.username || me.email || null, connectedAt: new Date().toISOString() }]);
   res.json({ apify: await status() });
 }));
 api.post("/prospect/apify/disconnect", wrap(async (req, res) => { await q(`DELETE FROM settings WHERE key='apify'`); res.json({ apify: await status() }); }));
