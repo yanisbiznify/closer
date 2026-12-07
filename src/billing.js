@@ -46,7 +46,7 @@ async function saveBilling(patch) {
   next.prefix = String(next.prefix || "BZ").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "BZ";
   if (!/^#[0-9a-fA-F]{6}$/.test(next.accent || "")) next.accent = DEFAULT_BILLING.accent;
   if (next.logo && (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(next.logo) || next.logo.length > 700000)) throw new Error("Logo : PNG, JPG, WebP ou SVG de moins de 500 Ko");
-  await q(`INSERT INTO settings (key, value) VALUES ('billing', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
+  await q(`INSERT INTO settings (key, value) VALUES ('billing', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   return next;
 }
 

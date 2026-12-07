@@ -3,7 +3,8 @@ const path = require("path");
 const crypto = require("crypto");
 const express = require("express");
 const config = require("./src/config");
-const { q, migrate, getSettings, saveSettings } = require("./src/db");
+const { q, migrate, migrateTenancy, getSettings, saveSettings } = require("./src/db");
+const tenancy = require("./src/tenancy");
 const worker = require("./src/worker");
 const { coachReport } = require("./src/analyze");
 const dialer = require("./src/dialer");
@@ -86,7 +87,8 @@ function safeEqual(a, b) {
   const hb = crypto.createHash("sha256").update(String(b)).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
-const OWNER = () => ({ id: 0, owner: true, role: "admin", name: (config.appEmail || "").split("@")[0] || "Moi", email: config.appEmail, perms: team.KEYS });
+// Compte principal (variables APP_EMAIL / APP_PASSWORD) : super-administrateur, rattaché au compte n°1
+const OWNER = () => ({ id: 0, owner: true, superAdmin: true, accountId: tenancy.DEFAULT_ACCOUNT_ID, role: "admin", name: (config.appEmail || "").split("@")[0] || "Moi", email: config.appEmail, perms: team.KEYS });
 // utilisé par les pages publiques (factures) : vrai pour toute session valide
 const authed = (req) => !!parseToken(readCookie(req, COOKIE));
 async function currentUser(req) {
@@ -100,7 +102,8 @@ function requireAuth(req, res, next) {
     if (!u) return res.status(401).json({ error: "Non connecté" });
     req.user = u; req.ownerEmail = config.appEmail;
     if (!team.allowed(u, req.method, req.path)) return res.status(403).json({ error: "Ton compte n'a pas accès à cette partie de l'app. Demande à ton administrateur.", forbidden: true });
-    next();
+    // toute la suite de la requête (SQL compris) ne voit que les données de ce compte
+    tenancy.withAccount(u.accountId || tenancy.DEFAULT_ACCOUNT_ID, () => next());
   }).catch(next);
 }
 
@@ -344,14 +347,18 @@ process.on("unhandledRejection", (e) => console.error("Erreur non gérée :", e 
     console.error("DATABASE_URL est obligatoire (ajoute une base Postgres dans Railway).");
     process.exit(1);
   }
-  await migrate();
-  await sites.migrate();
-  await goals.migrate();
-  await activity.migrate();
-  await prospect.migrate();
-  await mobile.migrate();
-  await team.migrate();
-  await videos.migrate();
+  await tenancy.asSystem(async () => {
+    await migrate();
+    await sites.migrate();
+    await goals.migrate();
+    await activity.migrate();
+    await prospect.migrate();
+    await mobile.migrate();
+    await team.migrate();
+    await videos.migrate();
+  });
+  const mt = await migrateTenancy();
+  console.log(`Multi-comptes : ${mt.tables.length} tables isolées par compte${mt.roleOk ? "" : " (sans rôle dédié)"}`);
   await getSettings();
   app.listen(config.port, () => console.log(`CLOSER PRO en ligne sur le port ${config.port}`));
   worker.start();

@@ -62,7 +62,7 @@ async function getState() {
   return r.rows.length ? r.rows[0].value : {};
 }
 async function setState(v) {
-  await q(`INSERT INTO settings (key, value) VALUES ('stripe', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
+  await q(`INSERT INTO settings (key, value) VALUES ('stripe', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [v]);
 }
 
 const hookUrl = () => (tw.publicUrl() || "") + "/api/stripe/webhook";

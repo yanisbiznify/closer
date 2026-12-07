@@ -15,7 +15,7 @@ async function getState() {
 }
 async function setState(patch) {
   const v = { ...(await getState()), ...patch };
-  await q(`INSERT INTO settings (key, value) VALUES ('inbox', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
+  await q(`INSERT INTO settings (key, value) VALUES ('inbox', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [v]);
   return v;
 }
 

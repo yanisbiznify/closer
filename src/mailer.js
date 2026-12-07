@@ -29,7 +29,7 @@ async function saveNotif(b) {
   if (b.client) for (const k of Object.keys(DEFAULTS.client)) if (k in b.client) next.client[k] = !!b.client[k];
   if (b.digest_hour !== undefined) next.digest_hour = Math.max(0, Math.min(23, Math.round(Number(b.digest_hour) || 8)));
   if (next.owner_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next.owner_email)) throw new Error("Email de notification invalide");
-  await q(`INSERT INTO settings (key, value) VALUES ('notifications', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
+  await q(`INSERT INTO settings (key, value) VALUES ('notifications', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   return next;
 }
 // marques de calendrier (page de réservation et emails envoyés au prospect)
@@ -362,7 +362,7 @@ async function digestTick() {
     if (hour !== n.digest_hour) return;
     const st = (await q(`SELECT value FROM settings WHERE key='digest_sent'`)).rows[0];
     if (st && st.value && st.value.day === day) return;
-    await q(`INSERT INTO settings (key, value) VALUES ('digest_sent', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [{ day }]);
+    await q(`INSERT INTO settings (key, value) VALUES ('digest_sent', $1) ON CONFLICT (account_id, key) DO UPDATE SET value=EXCLUDED.value`, [{ day }]);
     await digest();
   } catch (e) { console.warn("Résumé du jour :", e.message); }
 }
