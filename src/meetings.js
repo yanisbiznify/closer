@@ -35,6 +35,7 @@ async function migrate() {
       PRIMARY KEY (meeting_id, seq)
     );
   `);
+  await q(`ALTER TABLE meetings ADD COLUMN IF NOT EXISTS video_id INTEGER`).catch(() => {});
   await q(`DELETE FROM meetings WHERE status='recording' AND created_at < now() - interval '2 days'`).catch(() => {});
   // reprise après redémarrage
   const r = await q(`SELECT id FROM meetings WHERE status IN ('queued','transcribing','summarizing')`).catch(() => ({ rows: [] }));
@@ -130,9 +131,11 @@ const view = (m) => ({
   id: m.id, title: m.title, lead_id: m.lead_id, lead_name: m.lead_name || null, mime: m.mime, size: Number(m.size), duration: m.duration,
   source: m.source, status: m.status, error: m.error, created_at: m.created_at, done_at: m.done_at,
   summary: m.summary || null, transcript: m.transcript === undefined ? undefined : m.transcript,
+  video: m.video_token ? { token: m.video_token, url: `${require("./twilio").publicUrl() || ""}/v/${m.video_token}`, src: `/v/${m.video_token}/video` } : null,
 });
 const LIST_COLS = `m.id, m.title, m.lead_id, m.mime, m.size, m.duration, m.source, m.status, m.error, m.created_at, m.done_at, m.summary,
-  COALESCE(NULLIF(l.company,''), NULLIF(l.name,'')) AS lead_name`;
+  COALESCE(NULLIF(l.company,''), NULLIF(l.name,'')) AS lead_name,
+  (SELECT token FROM videos v WHERE v.id=m.video_id AND v.status='ready') AS video_token`;
 
 const api = express.Router();
 api.get("/meetings", wrap(async (req, res) => {
@@ -144,7 +147,8 @@ api.get("/meetings/leads", wrap(async (req, res) => {
   res.json({ leads: r.rows });
 }));
 api.get("/meetings/:id", wrap(async (req, res) => {
-  const r = await q(`SELECT m.*, COALESCE(NULLIF(l.company,''), NULLIF(l.name,'')) AS lead_name FROM meetings m LEFT JOIN leads l ON l.id=m.lead_id WHERE m.id=$1`, [req.params.id]);
+  const r = await q(`SELECT m.*, COALESCE(NULLIF(l.company,''), NULLIF(l.name,'')) AS lead_name,
+    (SELECT token FROM videos v WHERE v.id=m.video_id AND v.status='ready') AS video_token FROM meetings m LEFT JOIN leads l ON l.id=m.lead_id WHERE m.id=$1`, [req.params.id]);
   if (!r.rows[0]) return res.status(404).json({ error: "Réunion introuvable" });
   res.json({ meeting: view(r.rows[0]) });
 }));
@@ -186,7 +190,48 @@ api.put("/meetings/:id", wrap(async (req, res) => {
   if (!r.rows[0]) return res.status(404).json({ error: "Réunion introuvable" });
   res.json({ meeting: view(r.rows[0]) });
 }));
+/* ---------- Vidéo de la réunion (stockée comme les vidéos, lien de partage inclus) ---------- */
+const VMAX = 4 * 1024 ** 3;
+api.post("/meetings/:id/video", wrap(async (req, res) => {
+  const m = (await q(`SELECT id, title, lead_id, status, video_id FROM meetings WHERE id=$1`, [req.params.id])).rows[0];
+  if (!m) return res.status(404).json({ error: "Réunion introuvable" });
+  if (m.video_id) return res.json({ video_id: m.video_id });
+  const mime = str((req.body || {}).mime, 100).split(";")[0];
+  if (!/^video\/(webm|mp4|x-matroska)$/.test(mime)) return res.status(400).json({ error: "Format vidéo non pris en charge" });
+  const token = require("crypto").randomBytes(9).toString("base64url");
+  const v = (await q(`INSERT INTO videos (token, title, lead_id, mode, mime, created_by) VALUES ($1,$2,$3,'meeting',$4,$5) RETURNING id`,
+    [token, m.title, m.lead_id, mime, req.user ? req.user.name : null])).rows[0];
+  await q(`UPDATE meetings SET video_id=$2 WHERE id=$1`, [m.id, v.id]);
+  res.json({ video_id: v.id });
+}));
+const meetingVideo = async (id) => (await q(`SELECT v.id, v.status FROM meetings m JOIN videos v ON v.id=m.video_id WHERE m.id=$1`, [id])).rows[0];
+api.post("/meetings/:id/video/chunk", express.raw({ type: () => true, limit: "16mb" }), wrap(async (req, res) => {
+  const start = Number(req.query.start);
+  if (!Number.isSafeInteger(start) || start < 0 || !req.body || !req.body.length) return res.status(400).json({ error: "Morceau invalide" });
+  if (start + req.body.length > VMAX) return res.status(413).json({ error: "Vidéo trop lourde" });
+  const v = await meetingVideo(req.params.id);
+  if (!v) return res.status(404).json({ error: "Vidéo introuvable" });
+  if (v.status !== "uploading") return res.status(409).json({ error: "Vidéo déjà terminée" });
+  await q(`INSERT INTO video_chunks (video_id, start, len, data) VALUES ($1,$2,$3,$4)
+           ON CONFLICT (video_id, start) DO UPDATE SET len=EXCLUDED.len, data=EXCLUDED.data`, [v.id, start, req.body.length, req.body]);
+  res.json({ ok: true });
+}));
+api.post("/meetings/:id/video/finish", express.json({ limit: "3mb" }), wrap(async (req, res) => {
+  const b = req.body || {};
+  const v = await meetingVideo(req.params.id);
+  if (!v) return res.status(404).json({ error: "Vidéo introuvable" });
+  const size = Number(b.size);
+  const got = (await q(`SELECT COALESCE(sum(len),0)::bigint AS n, COALESCE(max(start+len),0)::bigint AS e FROM video_chunks WHERE video_id=$1`, [v.id])).rows[0];
+  if (!Number.isSafeInteger(size) || size <= 0 || Number(got.n) !== size || Number(got.e) !== size) return res.status(409).json({ error: "Envoi vidéo incomplet", received: Number(got.n) });
+  const mm = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.thumb || ""));
+  await q(`UPDATE videos SET status='ready', size=$2, duration=$3, thumb=COALESCE($4, thumb) WHERE id=$1`,
+    [v.id, size, Math.max(0, Math.round(Number(b.duration) || 0)) || null, mm ? Buffer.from(mm[1], "base64") : null]);
+  res.json({ ok: true });
+}));
+
 api.delete("/meetings/:id", wrap(async (req, res) => {
+  const m = (await q(`SELECT video_id FROM meetings WHERE id=$1`, [req.params.id])).rows[0];
+  if (m && m.video_id) await q(`DELETE FROM videos WHERE id=$1`, [m.video_id]);
   await q(`DELETE FROM meetings WHERE id=$1`, [req.params.id]);
   res.json({ ok: true });
 }));

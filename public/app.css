@@ -1315,3 +1315,5 @@ input,select,textarea{color-scheme:light}
 .mt-wait{padding:14px;background:#F5F8FC;border-radius:12px;font-size:13.5px}
 .mt-foot{display:flex;justify-content:space-between;gap:8px;margin-top:16px}
 @media (max-width:980px){.mt-grid{grid-template-columns:1fr}}
+.mt-video{width:100%;max-height:440px;border-radius:12px;background:#0B1220;display:block}
+.mt-share{display:flex;gap:8px;margin:8px 0 4px}

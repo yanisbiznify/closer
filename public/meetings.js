@@ -27,7 +27,7 @@
       const d = new Date(m.created_at);
       const st = m.status;
       return `<li class="mt-item" data-id="${m.id}" tabindex="0" role="button">
-        <div class="mt-ic ${st}">${st === "done" ? "📝" : st === "error" ? "⚠️" : "⏳"}</div>
+        <div class="mt-ic ${st}">${st === "done" ? (m.video ? "🎬" : "📝") : st === "error" ? "⚠️" : "⏳"}</div>
         <div class="mt-t"><b>${esc(m.title)}</b><span>${esc([m.lead_name, d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) + " à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }), m.duration ? clock(m.duration) : ""].filter(Boolean).join(" · "))}</span>
           ${st === "done" && m.summary && m.summary.resume ? `<p>${esc(String(m.summary.resume).slice(0, 170))}${String(m.summary.resume).length > 170 ? "…" : ""}</p>` : ""}</div>
         <span class="mt-st ${st}">${STATUS[st] || st}</span>
@@ -53,6 +53,7 @@
       b.innerHTML = `
         <div class="field"><label for="mt-title">Nom de la réunion</label><input id="mt-title" maxlength="120" placeholder="Ex. Découverte avec Plomberie Martin"></div>
         <div class="field"><label for="mt-lead">Prospect (facultatif)</label><input id="mt-lead" list="mt-leads" placeholder="Le compte rendu sera ajouté à sa fiche" autocomplete="off"><datalist id="mt-leads"></datalist></div>
+        <label class="mt-check"><input type="checkbox" id="mt-vid" checked><span><b>Enregistrer aussi la vidéo</b><br><span class="muted">Revois la réunion et partage-la avec un lien, comme Fathom.</span></span></label>
         <label class="mt-check"><input type="checkbox" id="mt-mic" checked><span><b>Enregistrer aussi mon micro</b><br><span class="muted">Ta voix et celle de ton interlocuteur sont séparées dans la transcription.</span></span></label>
         <ol class="mt-how">
           <li>Clique sur <b>Démarrer</b>.</li>
@@ -88,6 +89,7 @@
     const title = $("#mt-title").value.trim() || "Réunion";
     const lid = leadId($("#mt-lead").value);
     const withMic = $("#mt-mic").checked;
+    const withVid = !!($("#mt-vid") && $("#mt-vid").checked);
     let display, mic;
     try {
       display = await navigator.mediaDevices.getDisplayMedia({
@@ -126,10 +128,51 @@
     display.getVideoTracks().forEach((t) => (t.onended = () => { if (MT.phase === "rec") stop(); }));
     display.getAudioTracks().forEach((t) => (t.onended = () => { if (MT.phase === "rec") stop(); }));
     rec.start(10000);
+    if (withVid) startVideo(display, mic ? MT.micGain : null, tab, ctx).catch((e) => toast("Vidéo non enregistrée : " + e.message));
     renderRec();
     MT.timer = setInterval(() => { const c = $("#mt-clock"); if (c) c.textContent = clock((Date.now() - MT.t0) / 1000); }, 500);
     meters();
     document.title = "● Enregistrement · Réunion";
+  }
+  /* ---------- Vidéo (onglet + son mixé), envoyée pendant la réunion ---------- */
+  async function startVideo(display, micGain, tab, ctx) {
+    const vt = display.getVideoTracks()[0];
+    if (!vt) return;
+    try { await vt.applyConstraints({ width: { max: 1280 }, height: { max: 720 }, frameRate: { max: 15 } }); } catch {}
+    const mix = ctx.createMediaStreamDestination();
+    if (micGain) micGain.connect(mix);
+    tab.connect(mix);
+    const vmime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+    if (!vmime) throw new Error("format vidéo non pris en charge par ce navigateur");
+    await api(`/meetings/${MT.meeting.id}/video`, { method: "POST", body: JSON.stringify({ mime: vmime }) });
+    const vrec = new MediaRecorder(new MediaStream([vt, ...mix.stream.getAudioTracks()]), { mimeType: vmime, videoBitsPerSecond: 900000, audioBitsPerSecond: 64000 });
+    Object.assign(MT, { vrec, vOff: 0, vQueue: Promise.resolve(), vDone: new Promise((ok) => (vrec.onstop = ok)), thumb: null });
+    vrec.ondataavailable = (e) => { if (e.data && e.data.size) { const start = MT.vOff; MT.vOff += e.data.size; vUpload(e.data, start); } };
+    vrec.start(10000);
+    // miniature après quelques secondes
+    setTimeout(() => {
+      try {
+        const el = document.createElement("video"); el.muted = true; el.srcObject = new MediaStream([vt]);
+        el.play().then(() => setTimeout(() => {
+          const c = document.createElement("canvas"); const w = 640, h = Math.round(640 * (el.videoHeight || 360) / (el.videoWidth || 640));
+          c.width = w; c.height = h; c.getContext("2d").drawImage(el, 0, 0, w, h);
+          MT.thumb = c.toDataURL("image/jpeg", 0.72); el.srcObject = null;
+        }, 400)).catch(() => {});
+      } catch {}
+    }, 3000);
+  }
+  function vUpload(blob, start) {
+    const id = MT.meeting.id;
+    MT.vQueue = MT.vQueue.then(async function send(tries = 0) {
+      try {
+        const r = await fetch(`/api/meetings/${id}/video/chunk?start=${start}`, { method: "POST", body: blob, credentials: "same-origin" });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Erreur " + r.status);
+      } catch (e) {
+        if (tries > 30) throw e;
+        await new Promise((r) => setTimeout(r, Math.min(15000, 1000 * 2 ** Math.min(tries, 4))));
+        return send(tries + 1);
+      }
+    });
   }
   function meters() {
     const buf = new Uint8Array(512);
@@ -173,6 +216,7 @@
     if (MT.phase !== "rec") return;
     MT.acc = Math.round((Date.now() - MT.t0) / 1000);
     MT.phase = "sending"; renderRec();
+    try { MT.vrec && MT.vrec.state !== "inactive" && MT.vrec.stop(); } catch {}
     try { MT.rec.stop(); } catch { finish(); }
     release();
   }
@@ -181,8 +225,13 @@
     try {
       await MT.queue;
       await api(`/meetings/${MT.meeting.id}/finish`, { method: "POST", body: JSON.stringify({ duration: MT.acc }) });
+      if (MT.vrec) {
+        await MT.vDone; await MT.vQueue;
+        await api(`/meetings/${MT.meeting.id}/video/finish`, { method: "POST", body: JSON.stringify({ size: MT.vOff, duration: MT.acc, thumb: MT.thumb }) });
+      }
       toast("Enregistrement envoyé : le compte rendu arrive dans quelques minutes");
     } catch (e) { toast("Envoi impossible : " + e.message); }
+    MT.vrec = null;
     MT.phase = "idle"; MT.meeting = null; renderRec(); loadMeetings();
   }
   async function cancel() {
@@ -190,6 +239,8 @@
     MT.cancelled = true;
     const id = MT.meeting.id;
     try { MT.rec.stop(); } catch {}
+    try { MT.vrec && MT.vrec.state !== "inactive" && MT.vrec.stop(); } catch {}
+    MT.vrec = null;
     release();
     MT.phase = "idle"; MT.meeting = null; renderRec();
     await MT.queue.catch(() => {});
@@ -233,8 +284,10 @@
     }).join("");
     const body = m.status !== "done" ? `
       <div class="mt-wait">${m.status === "error" ? `<p class="c-bad" style="margin:0 0 12px">${esc(m.error || "Erreur")}</p><button class="btn primary" id="mt-retry">Réessayer</button>` : `<p style="margin:0">${STATUS[m.status] || ""} Le compte rendu arrive dans quelques minutes, tu recevras une notification.</p>`}</div>
-      <audio controls preload="metadata" src="/api/meetings/${m.id}/audio" style="width:100%;margin-top:12px"></audio>` : `
-      <audio id="mt-audio" controls preload="metadata" src="/api/meetings/${m.id}/audio" style="width:100%"></audio>
+      ${m.video ? `<video class="mt-video" controls preload="metadata" playsinline src="${esc(m.video.src)}" style="margin-top:12px"></video>` : `<audio controls preload="metadata" src="/api/meetings/${m.id}/audio" style="width:100%;margin-top:12px"></audio>`}` : `
+      ${m.video ? `<video id="mt-audio" class="mt-video" controls preload="metadata" playsinline src="${esc(m.video.src)}"></video>
+        <div class="mt-share"><button class="btn ghost sm" id="mt-link">Copier le lien de la vidéo</button><a class="btn quiet sm" href="${esc(m.video.src)}?dl=1">Télécharger</a></div>`
+      : `<audio id="mt-audio" controls preload="metadata" src="/api/meetings/${m.id}/audio" style="width:100%"></audio>`}
       <div class="mt-tabs seg" role="tablist"><button class="on" data-tab="sum">Compte rendu</button><button data-tab="tx">Transcription</button><button data-tab="mail">Email de suivi</button></div>
       <div data-pane="sum">
         ${temp || s.budget ? `<div class="mt-badges">${temp ? `<span>${temp}</span>` : ""}${s.budget ? `<span>💶 ${esc(s.budget)}</span>` : ""}</div>` : ""}
@@ -254,6 +307,8 @@
       body: `<div class="mt-detail">${body}<div class="mt-foot">${m.lead_id && typeof openLead === "function" ? `<button class="btn ghost sm" id="mt-lead-open">Ouvrir la fiche prospect</button>` : ""}<button class="btn quiet sm" id="mt-del" style="color:var(--bad)">Supprimer</button></div></div>`,
     });
     const audio = $("#mt-audio");
+    if (audio && audio.tagName === "VIDEO") audio.addEventListener("loadedmetadata", () => { if (audio.duration === Infinity) { audio.currentTime = 1e101; audio.addEventListener("durationchange", function f() { if (isFinite(audio.duration)) { audio.removeEventListener("durationchange", f); audio.currentTime = 0; } }); } }, { once: true });
+    const lk = $("#mt-link"); if (lk) lk.onclick = async () => { try { await navigator.clipboard.writeText(m.video.url); toast("Lien copié : ton interlocuteur peut revoir la réunion"); } catch { prompt("Lien de la vidéo", m.video.url); } };
     $$(".mt-detail .mt-ts").forEach((b) => (b.onclick = () => { if (audio) { audio.currentTime = Number(b.dataset.t) || 0; audio.play().catch(() => {}); } }));
     $$(".mt-tabs button").forEach((b) => (b.onclick = () => { $$(".mt-tabs button").forEach((x) => x.classList.toggle("on", x === b)); $$(".mt-detail [data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== b.dataset.tab)); }));
     const cp = $("#mt-copy"); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText($("#mt-mail").value); toast("Email copié"); } catch { $("#mt-mail").select(); } };

@@ -69,7 +69,7 @@ function cleanUrl(u) {
 const api = express.Router();
 
 api.get("/videos", wrap(async (req, res) => {
-  const r = await q(`SELECT ${COLS} FROM videos v LEFT JOIN leads l ON l.id=v.lead_id WHERE v.status='ready' ORDER BY v.created_at DESC LIMIT 500`);
+  const r = await q(`SELECT ${COLS} FROM videos v LEFT JOIN leads l ON l.id=v.lead_id WHERE v.status='ready' AND v.mode IS DISTINCT FROM 'meeting' ORDER BY v.created_at DESC LIMIT 500`);
   const tot = await q(`SELECT COALESCE(sum(size),0)::bigint AS bytes, count(*)::int AS n FROM videos WHERE status='ready'`);
   // bouton d'action par défaut : ton premier calendrier de réservation actif
   let cta = null;
