@@ -1,7 +1,7 @@
 /* Équipe : accès par fonctionnalité + gestion des comptes dans les Réglages */
 (() => {
 const TM = { users: [], features: [], roles: {}, ownerEmail: "" };
-const ALL_VIEWS = ["dashboard", "revenue", "goals", "pipeline", "prospect", "conversations", "automations", "sites", "calendar", "billing", "dialer", "leads", "calls", "objections", "coach", "import", "settings"];
+const ALL_VIEWS = ["meetings", "videos", "dashboard", "revenue", "goals", "pipeline", "prospect", "conversations", "automations", "sites", "calendar", "billing", "dialer", "leads", "calls", "objections", "coach", "import", "settings"];
 
 function applyPerms(me) {
   const views = me.views || ALL_VIEWS;
