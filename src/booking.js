@@ -14,6 +14,8 @@ const DAYS = ["1", "2", "3", "4", "5", "6", "7"]; // lundi … dimanche (ISO)
 const DEFAULT_HOURS = { 1: [["11:30", "14:00"], ["15:00", "20:00"]], 2: [["11:30", "14:00"], ["15:00", "20:00"]], 3: [["11:30", "14:00"], ["15:00", "20:00"]], 4: [["11:30", "14:00"], ["15:00", "20:00"]], 5: [["11:30", "14:00"], ["15:00", "20:00"]], 6: [["11:30", "14:00"], ["15:00", "20:00"]], 7: [] };
 
 /* ---------- Fuseaux horaires ---------- */
+// Les créneaux sont TOUJOURS calculés et affichés en heure de Paris, où que se trouve le visiteur.
+const BOOKING_TZ = "Europe/Paris";
 function tzOffsetMs(date, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(date).map((x) => [x.type, x.value]));
   const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
@@ -78,7 +80,7 @@ async function busyBetween(from, to) {
   return busy;
 }
 async function slotsFor(cal, fromDay, days, { ignoreAppointmentId } = {}) {
-  const tz = cal.timezone || "Europe/Paris";
+  const tz = BOOKING_TZ;
   const now = new Date();
   const earliest = new Date(now.getTime() + cal.notice_hours * 3600e3);
   const latest = new Date(now.getTime() + cal.days_ahead * 864e5);
@@ -152,7 +154,7 @@ async function book(cal, b, ip) {
   if (!phone) throw Object.assign(new Error("Numéro de téléphone invalide"), { status: 400 });
   if (cal.consent && !b.consent) throw Object.assign(new Error("Merci de cocher la case d'accord pour être recontacté"), { status: 400 });
   // le créneau est-il toujours libre ?
-  const day = localDay(start, cal.timezone);
+  const day = localDay(start, BOOKING_TZ);
   const free = await slotsFor(cal, day, 1);
   if (!(free[day] || []).includes(start.toISOString())) throw Object.assign(new Error("Ce créneau vient d'être pris. Choisissez-en un autre."), { status: 409 });
   const lead = await findOrCreateLead({ first_name, last_name: last_name || null, company, email, phone });
@@ -341,16 +343,16 @@ function bookingPage(cal, br, manage, opt = {}) {
     <section id="app"></section>
   </article>
   <p class="foot">${esc(br.company)}</p>`;
-  const cfg = { slug: cal.slug, consent: cal.consent || "", thanks: cal.thanks || "Votre rendez-vous est confirmé. Vous allez recevoir une invitation par email.", manage: manage ? manage.manage_token : null, days: cal.days_ahead };
+  const cfg = { slug: cal.slug, consent: cal.consent || "", thanks: cal.thanks || "Votre rendez-vous est confirmé. Vous allez recevoir une invitation par email.", manage: manage ? manage.manage_token : null, days: cal.days_ahead, tz: BOOKING_TZ };
   const script = `<script>
 const C=${JSON.stringify(cfg).replace(/</g, "\\u003c")};
 const $=(s)=>document.querySelector(s);const app=$("#app");
 const e=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const TZ="Europe/Paris";
+const TZ=C.tz||"Europe/Paris";
 const fmtD=(iso)=>{const t=new Date(iso).toLocaleDateString("fr-FR",{timeZone:TZ,weekday:"long",day:"numeric",month:"long"});return t.charAt(0).toUpperCase()+t.slice(1);};
 const fmtT=(iso)=>new Date(iso).toLocaleTimeString("fr-FR",{timeZone:TZ,hour:"2-digit",minute:"2-digit"});
 const pad=(n)=>String(n).padStart(2,"0");
-const today=new Date(new Date().toLocaleString("en-US",{timeZone:TZ}));
+const today=(()=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(x=>[x.type,x.value]));return new Date(+p.year,+p.month-1,+p.day);})();
 let month=new Date(today.getFullYear(),today.getMonth(),1), slots={}, sel=null, chosen=null;
 async function load(){
   const first=\`\${month.getFullYear()}-\${pad(month.getMonth()+1)}-01\`;
@@ -475,7 +477,7 @@ function publicRoutes() {
     const cal = (await q(`SELECT * FROM booking_calendars WHERE id=$1`, [a.calendar_id])).rows[0];
     if (!cal) return res.status(404).json({ error: "Calendrier introuvable" });
     const start = new Date(req.body.start);
-    const day = localDay(start, cal.timezone);
+    const day = localDay(start, BOOKING_TZ);
     const free = await slotsFor(cal, day, 1, { ignoreAppointmentId: a.id });
     if (!(free[day] || []).includes(start.toISOString())) return res.status(409).json({ error: "Ce créneau n'est plus libre" });
     const end = new Date(start.getTime() + cal.duration_min * 60e3);
@@ -503,7 +505,7 @@ function publicRoutes() {
   r.get("/r/:slug/slots", wrap(async (req, res) => {
     const cal = (await q(`SELECT * FROM booking_calendars WHERE slug=$1 AND active`, [req.params.slug])).rows[0];
     if (!cal) return res.status(404).json({ error: "Calendrier introuvable" });
-    const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || "") ? req.query.from : localDay(new Date(), cal.timezone);
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || "") ? req.query.from : localDay(new Date(), BOOKING_TZ);
     const days = Math.max(1, Math.min(42, Number(req.query.days) || 31));
     let ignore = null;
     if (req.query.manage) { const a = (await q(`SELECT id FROM appointments WHERE manage_token=$1`, [String(req.query.manage)])).rows[0]; if (a) ignore = a.id; }
