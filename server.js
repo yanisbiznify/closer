@@ -23,6 +23,7 @@ const team = require("./src/team");
 const incoming = require("./src/incoming");
 const videos = require("./src/videos");
 const meetings = require("./src/meetings");
+const quotes = require("./src/quotes");
 const stripe = require("./src/stripe");
 const tw = require("./src/twilio");
 const ghlApi = require("./src/ghl");
@@ -42,7 +43,7 @@ app.use((req, res, next) => {
 const PAY_HOST = (() => { try { return config.payUrl ? new URL(config.payUrl).hostname : null; } catch { return null; } })();
 app.use((req, res, next) => {
   if (!PAY_HOST || req.hostname !== PAY_HOST) return next();
-  if (/^\/(facture\/|p\/|email\/|brand\/|api\/stripe\/webhook|robots\.txt)/.test(req.path)) return next();
+  if (/^\/(facture\/|devis\/|p\/|email\/|brand\/|api\/stripe\/webhook|robots\.txt)/.test(req.path)) return next();
   res.redirect(302, "https://biznify.pro");
 });
 // Webhook Stripe : corps brut pour vérifier la signature, avant le parseur JSON
@@ -293,6 +294,7 @@ api.post("/bilan", async (req, res) => {
 
 api.use(dialer.api);
 api.use(calendar.api);
+api.use(quotes.api);
 api.use(billing.api);
 api.use(revenue.api);
 api.use(goals.api);
@@ -312,6 +314,7 @@ app.use("/api", api);
 
 /* ---------- Factures publiques (lien envoyé au client) ---------- */
 app.use(billing.publicRoutes(authed));
+app.use(quotes.publicRoutes(authed));
 app.use(booking.publicRoutes());
 app.use(mailer.publicRoutes);
 app.use(sites.publicRoutes);
@@ -355,6 +358,7 @@ process.on("unhandledRejection", (e) => console.error("Erreur non gérée :", e 
   await team.migrate();
   await videos.migrate();
   await meetings.migrate();
+  await quotes.migrate();
   await getSettings();
   app.listen(config.port, () => console.log(`CLOSER PRO en ligne sur le port ${config.port}`));
   worker.start();

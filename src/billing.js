@@ -26,6 +26,14 @@ const DEFAULT_BILLING = {
   accent: "#1877F2",
   prefix: "BZ",
   logo: null, // data URL importée dans Réglages de facturation ; sinon le logo Biznify par défaut
+  // Devis
+  stamp: null,          // tampon de l'entreprise (PNG transparent)
+  ownerSignature: null, // ta signature manuscrite (PNG transparent)
+  signerName: "",       // « Yanis Fekraoui, Directeur »
+  quotePrefix: "DV",
+  quoteValidityDays: 30,
+  depositPct: 0,
+  quoteTerms: "Devis valable pendant la durée indiquée. La signature vaut acceptation du devis et des présentes conditions.",
 };
 
 const DEFAULT_LOGO = (() => {
@@ -46,6 +54,14 @@ async function saveBilling(patch) {
   next.prefix = String(next.prefix || "BZ").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "BZ";
   if (!/^#[0-9a-fA-F]{6}$/.test(next.accent || "")) next.accent = DEFAULT_BILLING.accent;
   if (next.logo && (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(next.logo) || next.logo.length > 700000)) throw new Error("Logo : PNG, JPG, WebP ou SVG de moins de 500 Ko");
+  for (const [k, lab] of [["stamp", "Tampon"], ["ownerSignature", "Signature"]]) {
+    if (next[k] && (!/^data:image\/(png|jpeg);base64,/.test(next[k]) || next[k].length > 700000)) throw new Error(`${lab} : PNG ou JPG de moins de 500 Ko`);
+  }
+  next.quotePrefix = String(next.quotePrefix || "DV").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "DV";
+  next.quoteValidityDays = Math.max(1, Math.min(365, Math.round(Number(next.quoteValidityDays) || 30)));
+  next.depositPct = Math.max(0, Math.min(100, Math.round(Number(next.depositPct) || 0)));
+  next.signerName = String(next.signerName || "").slice(0, 120);
+  next.quoteTerms = String(next.quoteTerms || "").slice(0, 3000);
   await q(`INSERT INTO settings (key, value) VALUES ('billing', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   return next;
 }
@@ -60,6 +76,9 @@ function cleanItems(items) {
       label: String(it.label || "").trim().slice(0, 300),
       qty: Math.max(0, Number(String(it.qty ?? 1).replace(",", ".")) || 0),
       unit_cents: Number.isInteger(it.unit_cents) ? it.unit_cents : cents(it.unit),
+      ...(it.sub ? { sub: String(it.sub).trim().slice(0, 200) } : {}),
+      ...(it.benefit ? { benefit: String(it.benefit).trim().slice(0, 600) } : {}),
+      ...(it.tag ? { tag: String(it.tag).trim().slice(0, 30) } : {}),
     }))
     .filter((it) => it.label && it.qty > 0);
 }
@@ -648,4 +667,4 @@ function publicRoutes(isOwner) {
   return r;
 }
 
-module.exports = { api, webhook, publicRoutes };
+module.exports = { api, webhook, publicRoutes, nextNumber, getBilling, cleanItems, totals, DEFAULT_LOGO, invoiceUrl, payBase };

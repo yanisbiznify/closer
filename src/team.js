@@ -47,7 +47,7 @@ const RULES = [
   [/^\/prospect/, ["prospect"]],
   [/^\/(conversations|inbox)/, ["conversations"]],
   [/^\/(calendar|booking|google)/, ["calendar"]],
-  [/^\/(billing|invoices|payment-links|stripe)/, ["billing"]],
+  [/^\/(billing|invoices|quotes|payment-links|stripe)/, ["billing"]],
   [/^\/revenue/, ["revenue"]],
   [/^\/goals/, ["goals"]],
   [/^\/tasks/, ["dashboard", "pipeline", "automations"]],

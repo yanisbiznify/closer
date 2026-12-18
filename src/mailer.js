@@ -286,6 +286,44 @@ async function invoiceSend(inv, { message } = {}) {
   });
 }
 
+/* ---------- Devis ---------- */
+async function quoteSend(qt, { message } = {}) {
+  const c = qt.client || {};
+  if (!c.email) throw new Error("Ajoute l'email du client sur le devis");
+  const url = `${tw.payUrl() || base()}/devis/${qt.token}`;
+  const s = await getSettings();
+  const until = qt.valid_until ? new Date(qt.valid_until).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : null;
+  return sendTemplate(c.email, `Devis ${qt.number}${qt.title ? ` : ${qt.title}` : ""}`, {
+    preheader: `${euro(qt.total_cents)} TTC · à signer en ligne`,
+    title: `Votre devis ${qt.number}`,
+    intro: message || `Bonjour ${(c.name || "").split(" ")[0] || ""},\n\nVoici votre devis. Vous pouvez le consulter et le signer en ligne en moins d'une minute, depuis votre téléphone ou votre ordinateur.`.replace("Bonjour ,", "Bonjour,"),
+    rows: [["Devis", qt.number], ["Objet", qt.title], ["Montant TTC", euro(qt.total_cents)], until ? ["Valable jusqu'au", until] : null],
+    cta: { label: "Voir et signer le devis", url },
+    note: `Une question avant de signer ? Répondez simplement à cet email. ${s.prenom || "Yanis"}`,
+  });
+}
+async function quoteSigned(qt, depositUrl) {
+  const c = qt.client || {};
+  const url = `${tw.payUrl() || base()}/devis/${qt.token}`;
+  if (c.email) {
+    await sendTemplate(c.email, `Devis ${qt.number} signé : merci !`, {
+      preheader: "Votre devis signé est disponible en PDF",
+      title: "Merci, votre devis est signé",
+      intro: `Bonjour ${(qt.signer_name || c.name || "").split(" ")[0] || ""},\n\nNous avons bien reçu votre signature. Vous trouverez ci-dessous votre exemplaire du devis signé.${depositUrl ? "\n\nPour lancer la prestation, il reste à régler l'acompte." : ""}`.replace("Bonjour ,", "Bonjour,"),
+      rows: [["Devis", qt.number], ["Objet", qt.title], ["Montant TTC", euro(qt.total_cents)], ["Signé le", fmtWhen(qt.signed_at || new Date())]],
+      cta: depositUrl ? { label: "Régler l'acompte", url: depositUrl } : { label: "Télécharger le devis signé (PDF)", url: `${url}/pdf` },
+      secondary: depositUrl ? `<a href="${esc(url)}/pdf" style="color:#0B1220">Télécharger le devis signé (PDF)</a>` : "",
+    }).catch((e) => console.warn("Email devis signé :", e.message));
+  }
+  const to = await ownerEmail(); if (!to) return;
+  await sendTemplate(to, `✍️ Devis ${qt.number} signé : ${c.company || c.name || ""} (${euro(qt.total_cents)})`, {
+    audience: "owner", title: `Devis signé : ${euro(qt.total_cents)}`,
+    intro: `${qt.signer_name || c.name || "Ton client"}${c.company ? ` (${c.company})` : ""} vient de signer le devis ${qt.number}.`,
+    rows: [["Devis", qt.number], ["Objet", qt.title], ["Montant TTC", euro(qt.total_cents)]],
+    cta: { label: "Voir le devis signé", url: `${url}/pdf` },
+  });
+}
+
 async function replyReceived(lead, channel, body) {
   const n = await getNotif();
   if (!(channel === "sms" ? n.owner.reply_sms : n.owner.reply_email)) return;
@@ -419,4 +457,4 @@ publicRoutes.get("/email/logo.png", wrap(async (req, res) => {
   res.type("png").send(LOGO);
 }));
 
-module.exports = { api, publicRoutes, start, fire, send, linkPaid, layout, textToHtml, sendTemplate, bookingCreated, bookingChanged, invoicePaid, invoiceSend, replyReceived, digest, status, siteSubmission };
+module.exports = { api, publicRoutes, start, fire, send, linkPaid, layout, textToHtml, sendTemplate, bookingCreated, bookingChanged, invoicePaid, invoiceSend, quoteSend, quoteSigned, replyReceived, digest, status, siteSubmission };

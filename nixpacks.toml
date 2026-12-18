@@ -1,0 +1,6 @@
+# Chromium sert à générer les PDF des devis avec la même mise en page que la page web
+[phases.setup]
+nixPkgs = ["...", "chromium", "dejavu_fonts"]
+
+[variables]
+CHROMIUM_PATH = "/root/.nix-profile/bin/chromium"
