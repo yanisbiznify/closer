@@ -75,6 +75,9 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS quotes_created ON quotes (created_at DESC);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS blocks JSONB NOT NULL DEFAULT '[]';
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS client_logo TEXT;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice TEXT;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice_cents INTEGER;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice_sent_at TIMESTAMPTZ;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS items_title TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS total_label TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS totals_note TEXT;
@@ -102,6 +105,7 @@ async function nextNumber(prefix) {
   return `${prefix}-${y}-${String(max + 1).padStart(4, "0")}`;
 }
 
+const autoMode = (b) => (b.autoInvoice === "total" || b.autoInvoice === "amount" ? b.autoInvoice : null);
 function readBody(b) {
   const items = billing.cleanItems(b.items);
   if (!items.length) throw new Error("Ajoute au moins une ligne avec un libellé et un montant");
@@ -115,11 +119,13 @@ function readBody(b) {
   const vatRate = Math.max(0, Math.min(100, Number(String(b.vatRate ?? 0).replace(",", ".")) || 0));
   const t = billing.totals(items, vatRate);
   if (t.total < 50) throw new Error("Le total doit être d'au moins 0,50 €");
+  if (autoMode(b) === "amount" && !(Number(String(b.autoInvoiceEuros ?? 0).replace(/\s/g, "").replace(",", ".")) >= 0.5)) throw new Error("Indique le montant à facturer à la signature (0,50 € minimum)");
   const date = (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   return {
     items, client, vatRate, t, title: String(b.title || "").trim().slice(0, 200), notes: String(b.notes || "").trim().slice(0, 3000),
     issue: date(b.issueDate), until: date(b.validUntil), leadId: Number(b.leadId) || null,
     deposit: Math.max(0, Math.min(100, Math.round(Number(String(b.depositPct ?? 0).replace(",", ".")) || 0))),
+    autoInvoice: autoMode(b), autoCents: autoMode(b) === "amount" ? Math.round((Number(String(b.autoInvoiceEuros ?? 0).replace(/\s/g, "").replace(",", ".")) || 0) * 100) : null,
     blocks: cleanBlocks(b.blocks), itemsTitle: S(b.itemsTitle, 80).trim() || null, totalLabel: S(b.totalLabel, 80).trim() || null,
     totalsNote: S(b.totalsNote, 600).trim() || null, totalRows: cleanRows(b.totalRows),
     clientLogo: b.clientLogo === null || b.clientLogo === "" ? null : /^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(b.clientLogo || "") && b.clientLogo.length < 400000 ? b.clientLogo : undefined,
@@ -130,7 +136,18 @@ function readBody(b) {
 async function createInvoice(qt, { kind }) {
   const b = await billing.getBilling();
   let items, title, notes;
-  if (kind === "deposit") {
+  if (kind === "auto") {
+    if (qt.auto_invoice === "total") {
+      items = qt.items.map((it) => ({ ...it }));
+      title = qt.title || `Devis ${qt.number}`;
+      notes = `Facture établie à la signature du devis ${qt.number}.`;
+    } else {
+      const unit = Math.round(qt.auto_invoice_cents / (1 + Number(qt.vat_rate) / 100));
+      items = [{ label: `${qt.title || "Prestation"} (devis ${qt.number})`, qty: 1, unit_cents: unit }];
+      title = `${qt.title || "Devis"} · devis ${qt.number}`;
+      notes = `Facture émise automatiquement à la signature du devis ${qt.number}.`;
+    }
+  } else if (kind === "deposit") {
     const pct = qt.deposit_pct;
     items = [{ label: `Acompte de ${pct} % sur le devis ${qt.number}${qt.title ? ` (${qt.title})` : ""}`, qty: 1, unit_cents: Math.round((qt.subtotal_cents * pct) / 100) }];
     title = `Acompte ${pct} % · devis ${qt.number}`;
@@ -152,7 +169,7 @@ async function createInvoice(qt, { kind }) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,CURRENT_DATE + 7,$11) RETURNING *`,
         [number, crypto.randomBytes(18).toString("base64url"), qt.lead_id, title, qt.client, JSON.stringify(items), qt.vat_rate, t.subtotal, t.vat, t.total, notes]);
       const inv = r.rows[0];
-      await q(`UPDATE quotes SET ${kind === "deposit" ? "deposit_invoice_id" : "invoice_id"}=$2 WHERE id=$1`, [qt.id, inv.id]);
+      await q(`UPDATE quotes SET ${kind === "final" ? "invoice_id" : "deposit_invoice_id"}=$2${kind === "auto" && qt.auto_invoice === "total" ? ", invoice_id=$2" : ""} WHERE id=$1`, [qt.id, inv.id]);
       await activity.log("invoice", { leadId: qt.lead_id, title: `Facture ${number} créée depuis le devis ${qt.number}`, detail: title, amountCents: t.total, ref: `invoice-created:${inv.id}` });
       return inv;
     } catch (e) { if (e.code !== "23505") throw e; }
@@ -181,6 +198,7 @@ api.post("/quotes", wrap(async (req, res) => {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12::date, CURRENT_DATE),COALESCE($13::date, CURRENT_DATE + $14::int),$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
         [number, crypto.randomBytes(18).toString("base64url"), d.leadId, d.title, d.client, JSON.stringify(d.items), d.vatRate, d.t.subtotal, d.t.vat, d.t.total, d.deposit, d.issue, d.until, b.quoteValidityDays || 30, d.notes, req.user ? req.user.name : null,
           JSON.stringify(d.blocks), d.clientLogo || null, d.itemsTitle, d.totalLabel, d.totalsNote, JSON.stringify(d.totalRows)]);
+      await q(`UPDATE quotes SET auto_invoice=$2, auto_invoice_cents=$3 WHERE id=$1`, [r.rows[0].id, d.autoInvoice, d.autoCents]); r.rows[0].auto_invoice = d.autoInvoice; r.rows[0].auto_invoice_cents = d.autoCents;
       if (d.leadId && d.client.email) await q(`UPDATE leads SET email=COALESCE(NULLIF(email,''), $2) WHERE id=$1`, [d.leadId, d.client.email]).catch(() => {});
       await activity.log("quote", { leadId: d.leadId, title: `Devis ${number} créé pour ${d.client.company || d.client.name}`, detail: d.title, amountCents: d.t.total, ref: `quote-created:${r.rows[0].id}` });
       if (d.leadId) await activity.noteLead(d.leadId, `Devis ${number} créé : ${activity.euro(d.t.total)}`);
@@ -199,6 +217,7 @@ api.patch("/quotes/:id", wrap(async (req, res) => {
       blocks=$14, client_logo=CASE WHEN $15 THEN $16 ELSE client_logo END, items_title=$17, total_label=$18, totals_note=$19, total_rows=$20 WHERE id=$1 RETURNING *`,
     [cur.id, d.leadId, d.title, d.client, JSON.stringify(d.items), d.vatRate, d.t.subtotal, d.t.vat, d.t.total, d.deposit, d.issue, d.until, d.notes,
       JSON.stringify(d.blocks), d.clientLogo !== undefined, d.clientLogo || null, d.itemsTitle, d.totalLabel, d.totalsNote, JSON.stringify(d.totalRows)]);
+  await q(`UPDATE quotes SET auto_invoice=$2, auto_invoice_cents=$3 WHERE id=$1`, [cur.id, d.autoInvoice, d.autoCents]); r.rows[0].auto_invoice = d.autoInvoice; r.rows[0].auto_invoice_cents = d.autoCents;
   res.json({ quote: serialize(r.rows[0]) });
 }));
 api.post("/quotes/:id/send", wrap(async (req, res) => {
@@ -291,6 +310,7 @@ function page(qt, b, extra = {}) {
   const signed = qt.status === "signe", isExpired = expired(qt);
   const canSign = qt.status === "envoye" && !isExpired;
   const depositCents = Math.round((qt.subtotal_cents * qt.deposit_pct) / 100 * (1 + Number(qt.vat_rate) / 100));
+  const autoCents = qt.auto_invoice === "total" ? qt.total_cents : qt.auto_invoice_cents || 0;
   const pdf = `/devis/${esc(qt.token)}/pdf`;
   const doc = quoteDoc.render(qt, b, { expired: isExpired, signatureUrl: signed ? `/devis/${esc(qt.token)}/signature.png` : null });
   const signForm = canSign ? `
@@ -303,7 +323,7 @@ function page(qt, b, extra = {}) {
         <label>Email (pour recevoir votre exemplaire)<input id="sg-email" name="email" type="email" autocomplete="email" value="${esc(c.email || "")}"></label>
       </div>
       <div class="padwrap"><canvas id="sg-pad" aria-label="Zone de signature : signez avec le doigt ou la souris" role="img"></canvas><span class="padhint" id="sg-hint">Signez ici</span><button type="button" class="clr" id="sg-clear">Effacer</button></div>
-      <label class="chk"><input type="checkbox" id="sg-ok" required> <span>Bon pour accord : j'accepte le devis n° ${esc(qt.number)} d'un montant de <b>${money(qt.total_cents)}</b>${qt.deposit_pct ? `, avec un acompte de ${qt.deposit_pct} % (${money(depositCents)}) à la signature` : ""}, ainsi que ses conditions.</span></label>
+      <label class="chk"><input type="checkbox" id="sg-ok" required> <span>Bon pour accord : j'accepte le devis n° ${esc(qt.number)} d'un montant de <b>${money(qt.total_cents)}</b>${qt.auto_invoice ? `, avec une facture de ${money(autoCents)} émise à la signature` : qt.deposit_pct ? `, avec un acompte de ${qt.deposit_pct} % (${money(depositCents)}) à la signature` : ""}, ainsi que ses conditions.</span></label>
       <p class="err" id="sg-err" role="alert"></p>
       <button class="go" type="submit" id="sg-go">Signer le devis</button>
       <p class="tiny">En signant, la date, l'heure, votre adresse IP et une empreinte unique du devis sont enregistrées pour garantir son authenticité.</p>
@@ -460,13 +480,27 @@ function publicRoutes(isOwner) {
         value=CASE WHEN COALESCE(value,0)=0 THEN $2 ELSE value END, updated_at=now() WHERE id=$1`, [s.lead_id, Math.round(s.total_cents / 100)]).catch(() => {});
       await activity.noteLead(s.lead_id, `Devis ${s.number} signé par ${name} : ${activity.euro(s.total_cents)}`);
     }
-    let depositUrl = null;
-    if (s.deposit_pct > 0) {
+    let depositUrl = null, autoInv = null;
+    if (s.auto_invoice) {
+      try { autoInv = await createInvoice(s, { kind: "auto" }); depositUrl = billing.invoiceUrl(autoInv); }
+      catch (e) { console.warn("Facture auto devis :", e.message); }
+    } else if (s.deposit_pct > 0) {
       try { const inv = await createInvoice(s, { kind: "deposit" }); depositUrl = billing.invoiceUrl(inv); }
       catch (e) { console.warn("Acompte devis :", e.message); }
     }
     const fresh = (await q(`SELECT * FROM quotes WHERE id=$1`, [s.id])).rows[0];
-    mailer.fire(() => mailer.quoteSigned({ ...fresh, client: { ...fresh.client, email: fresh.client.email || email } }, depositUrl));
+    const signedQt = { ...fresh, client: { ...fresh.client, email: fresh.client.email || email } };
+    mailer.fire(async () => {
+      await mailer.quoteSigned(signedQt, autoInv ? null : depositUrl);
+      if (!autoInv) return;
+      // Facture envoyée automatiquement au client dès la signature
+      if (!signedQt.client.email) { await activity.noteLead(s.lead_id, `Facture ${autoInv.number} créée mais non envoyée : pas d'email client`).catch(() => {}); return; }
+      try {
+        await mailer.invoiceSend({ ...autoInv, client: signedQt.client }, { message: `Bonjour ${(name || "").split(" ")[0]},\n\nMerci pour votre signature du devis ${s.number}. Voici votre facture : vous pouvez la régler en un clic par carte bancaire.` });
+        await q(`UPDATE quotes SET auto_invoice_sent_at=now() WHERE id=$1`, [s.id]);
+        await activity.log("invoice", { leadId: s.lead_id, title: `Facture ${autoInv.number} envoyée automatiquement à ${signedQt.client.email}`, amountCents: autoInv.total_cents, ref: `invoice-autosent:${autoInv.id}` });
+      } catch (e) { console.warn("Envoi facture auto :", e.message); }
+    });
     res.json({ ok: true, next: depositUrl && stripe.enabled() ? depositUrl : `/devis/${s.token}?signe=1` });
   }));
   r.post("/devis/:token/refuser", express.json({ limit: "8kb" }), wrap(async (req, res) => {

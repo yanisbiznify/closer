@@ -58,6 +58,7 @@
       title: `Devis ${x.number}`, sub: `${who(x)} · ${euroQ(x.total_cents)}`, width: 580, cancel: "Fermer",
       body: `<div class="bl-detail">
         <div class="bl-st">${badge(x)}<span class="small muted">${info}</span></div>
+        ${x.auto_invoice && x.status === "signe" ? `<p class="small" style="margin:0 0 10px">Facture automatique : ${x.deposit_invoice_id ? (x.auto_invoice_sent_at ? `envoyée au client le ${dShort(x.auto_invoice_sent_at)}` : "créée, <b>non envoyée</b> (email du client manquant ou erreur d'envoi)") : "non créée"}${x.deposit_status === "payee" ? " · <b class='c-ok'>payée</b>" : ""}</p>` : ""}
         ${x.deposit_pct && x.status === "signe" ? `<p class="small" style="margin:0 0 10px">Acompte de ${x.deposit_pct} % : ${x.deposit_status === "payee" ? "<b class='c-ok'>payé</b>" : x.deposit_token ? "facture envoyée, en attente de paiement" : "—"}</p>` : ""}
         <div class="bl-url"><input readonly value="${esc(x.url)}" aria-label="Lien du devis"><button class="btn ghost" id="qd-copy">Copier</button></div>
         <div class="bl-acts">
@@ -184,6 +185,11 @@
         <div class="field"><label for="qe-dep">Acompte à la signature (%)</label><input id="qe-dep" inputmode="numeric" value="${esc(String(quote ? quote.deposit_pct : bs.depositPct || 0))}"></div>
         <div class="field"><label for="qe-tl">Libellé du total</label><input id="qe-tl" value="${esc(quote ? quote.total_label || "" : "")}" placeholder="Total"></div>
       </div>
+      <div class="field qe-auto"><label for="qe-auto">Facture automatique à la signature</label>
+        <select id="qe-auto"><option value="">Non : je crée la facture moi-même</option><option value="total">Oui : facturer le total du devis</option><option value="amount">Oui : facturer un montant précis</option></select>
+        <div id="qe-auto-amt" hidden style="margin-top:8px"><input id="qe-auto-eur" inputmode="decimal" placeholder="Montant TTC en € (ex. 397)" value="${esc(quote && quote.auto_invoice_cents ? String(quote.auto_invoice_cents / 100).replace(".", ",") : "")}"></div>
+        <p class="small muted" style="margin:6px 0 0" id="qe-auto-hint">À la signature, la facture est créée avec son bouton de paiement et envoyée par email au client. Remplace l'acompte.</p>
+      </div>
       <div class="bi-2">
         <div class="field"><label for="qe-rows">Lignes de résumé au-dessus du total (Libellé | valeur)</label><textarea id="qe-rows" rows="2" placeholder="Gestion Google Ads, par mois | 397,00 €&#10;Durée conseillée du plan | 3 mois">${esc((quote && quote.total_rows || []).map((r) => `${r.label} | ${r.value}`).join("\n"))}</textarea></div>
         <div class="field"><label for="qe-tn">Phrase sous le total</label><textarea id="qe-tn" rows="2" placeholder="Facturé 397 € chaque mois, sans engagement.">${esc(quote ? quote.totals_note || "" : "")}</textarea></div>
@@ -204,7 +210,8 @@
         const body = {
           leadId: l ? l.id : null,
           client: { company: $("#qe-company").value, name: $("#qe-name").value, role: $("#qe-role").value, email: $("#qe-email").value, address: $("#qe-addr").value },
-          title: $("#qe-title").value, items: readItems(), vatRate: $("#qe-vat").value, depositPct: $("#qe-dep").value,
+          title: $("#qe-title").value, items: readItems(), vatRate: $("#qe-vat").value, depositPct: $("#qe-auto").value ? 0 : $("#qe-dep").value,
+          autoInvoice: $("#qe-auto").value || null, autoInvoiceEuros: $("#qe-auto-eur").value,
           itemsTitle: $("#qe-itemsTitle").value, totalLabel: $("#qe-tl").value, totalsNote: $("#qe-tn").value,
           totalRows: fromLines($("#qe-rows").value, ([label, value]) => ({ label, value: value || "" })),
           blocks, clientLogo, issueDate: $("#qe-issue").value, validUntil: $("#qe-until").value, notes: $("#qe-notes").value,
@@ -259,6 +266,8 @@
     }
     $("#qe-add").onclick = () => { syncItems(); items.push({ label: "", sub: "", benefit: "", qty: 1, unit: "", tag: "" }); drawLines(); const ls = $$("#qe-lines .ql-l"); ls[ls.length - 1].focus(); };
     $("#qe-vat").oninput = recalc; $("#qe-dep").oninput = recalc;
+    const autoSync = () => { const v = $("#qe-auto").value; $("#qe-auto-amt").hidden = v !== "amount"; $("#qe-dep").disabled = !!v; };
+    $("#qe-auto").value = quote && quote.auto_invoice || ""; $("#qe-auto").onchange = autoSync; autoSync();
     // blocs
     const BEFORE = new Set(["hero", "highlights", "steps", "guarantee"]);
     const place = (b) => b.place || (BEFORE.has(b.type) ? "before" : "after");
