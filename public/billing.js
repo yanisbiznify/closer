@@ -37,7 +37,15 @@ async function loadBilling() {
   renderBilling();
 }
 
+const PER = { month: "mois", year: "an" };
+function subBadge(i) {
+  if (!i.recurring || i.sub_parent_id) return "";
+  const s = i.sub_status;
+  return s === "canceled" ? ` <span class="badge">Abonnement résilié</span>` : s === "cancel_pending" ? ` <span class="badge or">Résiliation prévue</span>`
+    : s === "past_due" ? ` <span class="badge bad">Paiement refusé</span>` : s === "active" ? ` <span class="badge good">Abonnement actif</span>` : "";
+}
 function invStatus(i) {
+  if (i.recurring && i.status === "emise" && !i.sub_parent_id) return `<span class="badge or">À activer</span>`;
   if (i.status === "payee") return `<span class="badge good">Payée</span>`;
   if (i.status === "annulee") return `<span class="badge">Annulée</span>`;
   if (i.due_date && new Date(i.due_date) < new Date(new Date().toDateString())) return `<span class="badge bad">En retard</span>`;
@@ -66,7 +74,7 @@ function renderBilling() {
     ? `<table class="table"><thead><tr><th>N°</th><th>Client</th><th class="hide-m">Émise</th><th class="hide-m">Échéance</th><th class="r">Montant</th><th>Statut</th></tr></thead><tbody>
       ${inv.map((i) => `<tr data-inv="${i.id}" tabindex="0"><td class="nowrap num">${esc(i.number)}</td><td class="who"><b>${esc(clientOf(i))}</b><span>${esc(i.title || (i.client && i.client.company && i.client.name) || "")}</span></td>
         <td class="hide-m nowrap">${dShort(i.issue_date)}</td><td class="hide-m nowrap">${i.due_date ? dShort(i.due_date) : "—"}</td>
-        <td class="r num nowrap">${euro(i.total_cents)}</td><td>${invStatus(i)}${i.status === "emise" && i.viewed_at ? ` <span class="small muted">vue</span>` : ""}</td></tr>`).join("")}
+        <td class="r num nowrap">${euro(i.total_cents)}${i.recurring ? `<span class="small muted"> / ${PER[i.recurring]}</span>` : ""}</td><td>${invStatus(i)}${subBadge(i)}${i.status === "emise" && i.viewed_at ? ` <span class="small muted">vue</span>` : ""}</td></tr>`).join("")}
       </tbody></table>`
     : emptyState("Aucune facture pour l'instant", "Crée ta première facture : ton client reçoit un lien et paie par carte.");
   $$("#bl-list tr[data-inv]").forEach((tr) => {
@@ -96,8 +104,8 @@ function openInvoice(id) {
   const open = i.status === "emise";
   const mail = c.email ? `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(`Facture ${i.number}`)}&body=${encodeURIComponent(`Bonjour${c.name ? " " + c.name.split(" ")[0] : ""},\n\nVoici votre facture ${i.number} d'un montant de ${euro(i.total_cents)}${i.title ? " (" + i.title + ")" : ""}.\nVous pouvez la consulter et la régler par carte bancaire ici :\n${i.url}\n\nMerci et à bientôt,\n`)}` : null;
   const close = bModal({
-    title: `Facture ${i.number}`,
-    sub: `${clientOf(i)} · ${euro(i.total_cents)} TTC`,
+    title: i.recurring ? `Abonnement ${i.number}` : `Facture ${i.number}`,
+    sub: `${clientOf(i)} · ${euro(i.total_cents)} TTC${i.recurring ? ` / ${PER[i.recurring]}` : ""}`,
     width: 560, cancel: "Fermer",
     body: `<div class="bl-detail">
       <div class="bl-st">${invStatus(i)}<span class="small muted">${i.status === "payee" ? `Payée le ${dShort(i.paid_at)}${i.paid_via ? " · " + esc(i.paid_via) : ""}` : i.viewed_at ? `Vue par le client le ${dShort(i.viewed_at)}` : "Pas encore ouverte par le client"}</span></div>
@@ -106,14 +114,15 @@ function openInvoice(id) {
         <a class="btn primary" href="${esc(i.url)}" target="_blank" rel="noopener">Voir la facture</a>
         <a class="btn ghost" href="/facture/${esc(i.token)}/pdf">Télécharger le PDF</a>
         ${c.email ? `<button class="btn ghost" id="bi-send">Envoyer par email</button>` : ""}
-        ${open ? `<button class="btn ghost" id="bi-stripe">${i.payment_link_url ? "Copier le lien Stripe" : "Créer un lien Stripe direct"}</button>` : ""}
+        ${open && !i.recurring ? `<button class="btn ghost" id="bi-stripe">${i.payment_link_url ? "Copier le lien Stripe" : "Créer un lien Stripe direct"}</button>` : ""}
       </div>
       <div class="bl-acts sec">
         ${open ? `<button class="btn quiet" id="bi-edit">Modifier</button><button class="btn quiet" id="bi-paid">Marquer comme payée</button><button class="btn quiet" id="bi-cancel">Annuler la facture</button>` : ""}
         ${i.status === "annulee" ? `<button class="btn quiet" id="bi-reopen">Remettre à payer</button>` : ""}
+        ${i.sub_id && !["canceled", "cancel_pending"].includes(i.sub_status) ? `<button class="btn quiet bl-del" id="bi-unsub">Résilier l'abonnement</button>` : ""}
         ${i.status !== "payee" ? `<button class="btn quiet bl-del" id="bi-del">Supprimer</button>` : ""}
       </div>
-      <p class="small muted" style="margin:14px 0 0">Le lien de la facture affiche le bouton « Payer ». Le lien Stripe direct mène tout de suite au paiement, pratique par SMS ou WhatsApp.</p>
+      ${i.recurring ? `<p class="small muted" style="margin:14px 0 0">Le lien affiche le bouton « S'abonner » : le client saisit sa carte une seule fois, puis ${euro(i.total_cents)} est prélevé automatiquement chaque ${PER[i.recurring]}. Chaque prélèvement crée une facture payée, visible ici et dans ton chiffre d'affaires.${i.sub_status === "past_due" ? " <b>Le dernier prélèvement a été refusé : Stripe réessaie automatiquement.</b>" : ""}</p>` : `<p class="small muted" style="margin:14px 0 0">Le lien de la facture affiche le bouton « Payer ». Le lien Stripe direct mène tout de suite au paiement, pratique par SMS ou WhatsApp.</p>`}
     </div>`,
   });
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
@@ -137,6 +146,10 @@ function openInvoice(id) {
   on("#bi-paid", async () => { if (await confirmBox(`Marquer la facture ${i.number} comme payée (virement, espèces…) ?`, "Marquer payée")) setStatus("payee", "Facture marquée payée"); });
   on("#bi-cancel", async () => { if (await confirmBox(`Annuler la facture ${i.number} ? Le client ne pourra plus la payer.`, "Annuler la facture")) setStatus("annulee", "Facture annulée"); });
   on("#bi-reopen", () => setStatus("emise", "Facture remise à payer"));
+  on("#bi-unsub", async () => {
+    if (!(await confirmBox(`Résilier l'abonnement ${i.recurring ? "" : ""}? Plus aucun prélèvement après la période déjà payée.`, "Résilier"))) return;
+    try { await api(`/invoices/${i.id}/cancel-subscription`, { method: "POST", body: "{}" }); toast("Abonnement résilié : il s'arrête à la fin de la période payée"); close(); loadBilling(); } catch (e) { toast(e.message); }
+  });
   on("#bi-del", async () => {
     if (!(await confirmBox(`Supprimer définitivement la facture ${i.number} ?`, "Supprimer"))) return;
     try { await api(`/invoices/${i.id}`, { method: "DELETE" }); toast("Facture supprimée"); close(); loadBilling(); } catch (e) { toast(e.message); }
@@ -144,7 +157,8 @@ function openInvoice(id) {
 }
 
 /* ---------- Création / modification ---------- */
-async function openInvoiceEditor({ lead = null, invoice = null } = {}) {
+async function openInvoiceEditor({ lead = null, invoice = null, recurring = null } = {}) {
+  const rec = invoice ? invoice.recurring : recurring;
   if (!BL.settings) { try { BL.settings = await api("/billing/settings"); } catch { BL.settings = { vatRate: 0 }; } }
   const leads = (CRM.leads && CRM.leads.length ? CRM.leads : (await api("/pipeline").catch(() => ({ leads: [] }))).leads) || [];
   if (!CRM.leads.length) CRM.leads = leads;
@@ -156,9 +170,9 @@ async function openInvoiceEditor({ lead = null, invoice = null } = {}) {
   const items = invoice ? invoice.items.map((it) => ({ label: it.label, qty: it.qty, unit: it.unit_cents / 100 })) : [{ label: "", qty: 1, unit: "" }];
   const due = new Date(Date.now() + 7 * 864e5);
   bModal({
-    title: invoice ? `Modifier la facture ${invoice.number}` : "Nouvelle facture",
-    sub: invoice ? "" : "Ton client recevra un lien vers la facture, avec un bouton pour payer par carte.",
-    go: invoice ? "Enregistrer" : "Créer la facture", width: 760,
+    title: invoice ? `Modifier ${rec ? "l'abonnement" : "la facture"} ${invoice.number}` : rec ? "Nouvel abonnement" : "Nouvelle facture",
+    sub: invoice ? "" : rec ? "Ton client reçoit un lien avec un bouton « S'abonner » : il saisit sa carte une fois, puis le prélèvement est automatique." : "Ton client recevra un lien vers la facture, avec un bouton pour payer par carte.",
+    go: invoice ? "Enregistrer" : rec ? "Créer l'abonnement" : "Créer la facture", width: 760,
     body: `<div class="field"><label for="bi-lead">Prospect (facultatif)</label><input id="bi-lead" list="bi-leads" placeholder="Rechercher un prospect…" value="${esc(label(lead))}"><datalist id="bi-leads">${leads.map((l) => `<option value="${esc(label(l))}"></option>`).join("")}</datalist></div>
       <div class="bi-2">
         <div class="field"><label for="bi-company">Entreprise du client</label><input id="bi-company" value="${esc(c.company)}"></div>
@@ -175,7 +189,7 @@ async function openInvoiceEditor({ lead = null, invoice = null } = {}) {
       <div class="bi-3">
         <div class="field"><label for="bi-vat">TVA (%)</label><input id="bi-vat" inputmode="decimal" value="${esc(String(invoice ? invoice.vat_rate : BL.settings.vatRate ?? 0).replace(".", ","))}"></div>
         <div class="field"><label for="bi-issue">Date d'émission</label><input id="bi-issue" type="date" value="${invoice ? isoDay(invoice.issue_date) : isoDay(new Date())}"></div>
-        <div class="field"><label for="bi-due">Échéance</label><input id="bi-due" type="date" value="${invoice ? (invoice.due_date ? isoDay(invoice.due_date) : "") : isoDay(due)}"></div>
+        ${rec ? `<div class="field"><label for="bi-rec">Prélèvement</label><select id="bi-rec" ${invoice && invoice.sub_id ? "disabled" : ""}><option value="month"${rec === "month" ? " selected" : ""}>Chaque mois</option><option value="year"${rec === "year" ? " selected" : ""}>Chaque année</option></select></div>` : `<div class="field"><label for="bi-due">Échéance</label><input id="bi-due" type="date" value="${invoice ? (invoice.due_date ? isoDay(invoice.due_date) : "") : isoDay(due)}"></div>`}
       </div>
       <div class="bi-total" id="bi-total"></div>
       <div class="field" style="margin-bottom:0"><label for="bi-notes">Note sur la facture</label><textarea id="bi-notes" style="min-height:58px" placeholder="Facultatif">${esc(invoice ? invoice.notes : "")}</textarea></div>`,
@@ -185,7 +199,8 @@ async function openInvoiceEditor({ lead = null, invoice = null } = {}) {
         leadId: l ? l.id : null,
         client: { company: $("#bi-company").value, name: $("#bi-name").value, email: $("#bi-email").value, address: $("#bi-addr").value, vat: $("#bi-vatno").value },
         title: $("#bi-title").value, items: readLines(), vatRate: $("#bi-vat").value,
-        issueDate: $("#bi-issue").value, dueDate: $("#bi-due").value || null, notes: $("#bi-notes").value,
+        issueDate: $("#bi-issue").value, dueDate: $("#bi-due") ? $("#bi-due").value || null : null, notes: $("#bi-notes").value,
+        recurring: $("#bi-rec") ? $("#bi-rec").value : null,
       };
       const r = invoice
         ? await api(`/invoices/${invoice.id}`, { method: "PATCH", body: JSON.stringify(body) })
@@ -246,6 +261,8 @@ $("#bl-quick").onclick = () => bModal({
 });
 
 $("#bl-new").onclick = () => openInvoiceEditor();
+{ const ab = document.createElement("button"); ab.className = "btn ghost"; ab.id = "bl-sub"; ab.textContent = "Nouvel abonnement"; ab.onclick = () => openInvoiceEditor({ recurring: "month" });
+  $("#bl-new").parentNode.insertBefore(ab, $("#bl-new")); }
 
 /* ---------- Réglages de facturation ---------- */
 $("#bl-settings").onclick = async () => {

@@ -18,7 +18,7 @@
     if (head && !$("#qt-new")) {
       const b = document.createElement("button");
       b.className = "btn primary"; b.id = "qt-new"; b.textContent = "Nouveau devis";
-      head.insertBefore(b, $("#bl-new"));
+      head.insertBefore(b, $("#bl-sub") || $("#bl-new"));
       $("#bl-new").className = "btn ghost";
       b.onclick = () => openQuoteEditor({});
     }

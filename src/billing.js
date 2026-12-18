@@ -137,6 +137,12 @@ async function handleSession(s) {
     const r = await q(`SELECT id FROM invoices WHERE payment_link_id=$1`, [s.payment_link]);
     if (r.rows[0]) invId = r.rows[0].id;
   }
+  if (invId && s.subscription) {
+    await q(`UPDATE invoices SET sub_id=COALESCE(sub_id, $2), sub_status='active' WHERE id=$1`, [invId, typeof s.subscription === "string" ? s.subscription : s.subscription.id]);
+    const first = await markPaid(invId, "abonnement (carte)", s.id);
+    if (first) await activity.log("subscription", { leadId: first.lead_id, title: `${(first.client && (first.client.company || first.client.name)) || "Un client"} s'est abonné (${PERIOD_ADJ[first.recurring] || ""} · ${activity.euro(first.total_cents)})`, detail: first.title, amountCents: first.total_cents, ref: `sub-start:${first.id}` });
+    return;
+  }
   if (invId) { await markPaid(invId, s.payment_link ? "lien Stripe" : "carte (facture)", s.id); return; }
   if (s.payment_link || meta.link_id) {
     const l = meta.link_id ? (await q(`SELECT id FROM payment_links WHERE id=$1`, [Number(meta.link_id)])).rows[0] : (await q(`SELECT id FROM payment_links WHERE stripe_id=$1`, [s.payment_link])).rows[0];
@@ -218,8 +224,11 @@ function readBody(b) {
   if (t.total < 50) throw new Error("Le total doit être d'au moins 0,50 €");
   const date = (v) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   return { items, client, vatRate, t, title: String(b.title || "").trim().slice(0, 200), notes: String(b.notes || "").trim().slice(0, 2000),
-    issue: date(b.issueDate), due: date(b.dueDate), leadId: Number(b.leadId) || null };
+    issue: date(b.issueDate), due: date(b.dueDate), leadId: Number(b.leadId) || null,
+    recurring: ["month", "year"].includes(b.recurring) ? b.recurring : null };
 }
+const PERIOD = { month: "mois", year: "an" };
+const PERIOD_ADJ = { month: "mensuel", year: "annuel" };
 
 api.post("/invoices", async (req, res) => {
   let d;
@@ -233,8 +242,9 @@ api.post("/invoices", async (req, res) => {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11::date, CURRENT_DATE),$12,$13) RETURNING *`,
         [number, crypto.randomBytes(18).toString("base64url"), d.leadId, d.title, d.client, JSON.stringify(d.items), d.vatRate, d.t.subtotal, d.t.vat, d.t.total, d.issue, d.due, d.notes]
       );
+      if (d.recurring) { await q(`UPDATE invoices SET recurring=$2 WHERE id=$1`, [r.rows[0].id, d.recurring]); r.rows[0].recurring = d.recurring; }
       if (d.leadId && d.client.email) await q(`UPDATE leads SET email=COALESCE(NULLIF(email,''), $2) WHERE id=$1`, [d.leadId, d.client.email]).catch(() => {});
-      await activity.log("invoice", { leadId: d.leadId, title: `Facture ${number} créée pour ${d.client.company || d.client.name || "un client"}`, detail: d.title, amountCents: d.t.total, ref: `invoice-created:${r.rows[0].id}` });
+      await activity.log("invoice", { leadId: d.leadId, title: `${d.recurring ? "Abonnement" : "Facture"} ${number} créé${d.recurring ? "" : "e"} pour ${d.client.company || d.client.name || "un client"}`, detail: d.title, amountCents: d.t.total, ref: `invoice-created:${r.rows[0].id}` });
       return res.json({ invoice: serialize(r.rows[0]) });
     } catch (e) {
       if (e.code !== "23505") throw e;
@@ -257,11 +267,17 @@ api.patch("/invoices/:id", async (req, res) => {
      WHERE id=$1 RETURNING *`,
     [cur.id, d.leadId, d.title, d.client, JSON.stringify(d.items), d.vatRate, d.t.subtotal, d.t.vat, d.t.total, d.issue, d.due, d.notes, changedAmount]
   );
+  if (!cur.sub_id) { await q(`UPDATE invoices SET recurring=$2 WHERE id=$1`, [cur.id, d.recurring]); r.rows[0].recurring = d.recurring; }
   if (changedAmount && cur.payment_link_id) stripe.call("POST", `/payment_links/${cur.payment_link_id}`, { active: false }).catch(() => {});
   res.json({ invoice: serialize(r.rows[0]) });
 });
 
 // Lien de paiement Stripe direct pour une facture (à coller dans un SMS, WhatsApp…)
+api.post("/invoices/:id/payment-link", async (req, res, next) => {
+  const rc = (await q(`SELECT recurring FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
+  if (rc && rc.recurring) return res.status(400).json({ error: "Pour un abonnement, envoie le lien de la facture : le client y saisit sa carte pour s'abonner" });
+  return next();
+});
 api.post("/invoices/:id/payment-link", async (req, res) => {
   const inv = (await q(`SELECT * FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
   if (!inv) return res.status(404).json({ error: "Facture introuvable" });
@@ -352,6 +368,63 @@ api.post("/payment-links/:id/disable", async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---------- Abonnements : renouvellements, échecs, fin ---------- */
+const subOf = (o) => (typeof o.subscription === "string" ? o.subscription : o.subscription && o.subscription.id) ||
+  (o.parent && o.parent.subscription_details && o.parent.subscription_details.subscription) || null;
+const parentOf = async (subId) => (subId ? (await q(`SELECT * FROM invoices WHERE sub_id=$1 AND sub_parent_id IS NULL ORDER BY id LIMIT 1`, [subId])).rows[0] : null);
+
+// Chaque renouvellement payé crée sa propre facture (payée), pour le chiffre d'affaires et le PDF du client
+async function handleSubscriptionInvoice(si) {
+  if (!si || si.billing_reason === "subscription_create" || !(si.amount_paid > 0 || si.status === "paid")) return;
+  const par = await parentOf(subOf(si));
+  if (!par) return;
+  if ((await q(`SELECT 1 FROM invoices WHERE stripe_invoice_id=$1`, [si.id])).rows[0]) return;
+  const b = await getBilling();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const number = await nextNumber(b.prefix);
+    try {
+      const r = await q(
+        `INSERT INTO invoices (number, token, lead_id, title, client, items, vat_rate, subtotal_cents, vat_cents, total_cents, issue_date, due_date, notes, recurring, sub_id, sub_parent_id, stripe_invoice_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,CURRENT_DATE,$11,$12,$13,$14,$15) RETURNING *`,
+        [number, crypto.randomBytes(18).toString("base64url"), par.lead_id, par.title, par.client, JSON.stringify(par.items), par.vat_rate, par.subtotal_cents, par.vat_cents, par.total_cents,
+          `Renouvellement de l'abonnement ${par.number}.`, par.recurring, par.sub_id, par.id, si.id]);
+      await q(`UPDATE invoices SET sub_status='active' WHERE id=$1`, [par.id]);
+      await markPaid(r.rows[0].id, "abonnement (renouvellement)", null);
+      return;
+    } catch (e) { if (e.code !== "23505") throw e; if ((await q(`SELECT 1 FROM invoices WHERE stripe_invoice_id=$1`, [si.id])).rows[0]) return; }
+  }
+}
+async function handleSubscriptionFailed(si) {
+  const par = await parentOf(subOf(si || {}));
+  if (!par || si.billing_reason === "subscription_create") return;
+  await q(`UPDATE invoices SET sub_status='past_due' WHERE id=$1 AND sub_status IS DISTINCT FROM 'canceled'`, [par.id]);
+  const who = (par.client && (par.client.company || par.client.name)) || "Un client";
+  await activity.log("subscription", { leadId: par.lead_id, title: `Paiement d'abonnement refusé : ${who}`, detail: par.title, amountCents: par.total_cents, ref: `sub-failed:${si.id}` });
+  if (par.lead_id) await activity.noteLead(par.lead_id, `Paiement d'abonnement refusé (${activity.euro(par.total_cents)}), Stripe va réessayer`).catch(() => {});
+}
+async function handleSubscriptionEnded(sub) {
+  const par = await parentOf(sub && sub.id);
+  if (!par) return;
+  await q(`UPDATE invoices SET sub_status='canceled' WHERE sub_id=$1`, [sub.id]);
+  const who = (par.client && (par.client.company || par.client.name)) || "Un client";
+  await activity.log("subscription", { leadId: par.lead_id, title: `Abonnement terminé : ${who}`, detail: par.title, amountCents: par.total_cents, ref: `sub-end:${sub.id}` });
+  if (par.lead_id) await activity.noteLead(par.lead_id, `Abonnement ${par.number} terminé`).catch(() => {});
+}
+
+api.post("/invoices/:id/cancel-subscription", async (req, res) => {
+  const inv = (await q(`SELECT * FROM invoices WHERE id=$1`, [req.params.id])).rows[0];
+  if (!inv || !inv.sub_id) return res.status(404).json({ error: "Aucun abonnement actif sur cette facture" });
+  const par = inv.sub_parent_id ? (await q(`SELECT * FROM invoices WHERE id=$1`, [inv.sub_parent_id])).rows[0] : inv;
+  const now = !!(req.body && req.body.now);
+  try {
+    if (now) await stripe.call("DELETE", `/subscriptions/${inv.sub_id}`);
+    else await stripe.call("POST", `/subscriptions/${inv.sub_id}`, { cancel_at_period_end: true });
+  } catch (e) { return res.status(502).json({ error: e.message }); }
+  await q(`UPDATE invoices SET sub_status=$2 WHERE sub_id=$1`, [inv.sub_id, now ? "canceled" : "cancel_pending"]);
+  await activity.log("subscription", { leadId: par.lead_id, title: `Abonnement ${par.number} résilié${now ? "" : " (fin de période en cours)"}`, detail: par.title, ref: `sub-cancel:${inv.sub_id}:${Date.now()}` });
+  res.json({ ok: true, status: now ? "canceled" : "cancel_pending" });
+});
+
 /* ---------- Webhook Stripe (corps brut) ---------- */
 async function webhook(req, res) {
   const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "";
@@ -360,6 +433,9 @@ async function webhook(req, res) {
   try { ev = JSON.parse(raw); } catch { return res.status(400).send("json"); }
   try {
     if (ev.type === "checkout.session.completed" || ev.type === "checkout.session.async_payment_succeeded") await handleSession(ev.data.object);
+    else if (ev.type === "invoice.paid") await handleSubscriptionInvoice(ev.data.object);
+    else if (ev.type === "invoice.payment_failed") await handleSubscriptionFailed(ev.data.object);
+    else if (ev.type === "customer.subscription.deleted") await handleSubscriptionEnded(ev.data.object);
   } catch (e) { console.warn("Webhook Stripe :", e.message); return res.status(500).send("erreur"); }
   res.json({ received: true });
 }
@@ -383,10 +459,10 @@ function page(inv, b, flash) {
   const inPage = canPay && !!stripe.publishableKey();
   const pdf = `/facture/${esc(inv.token)}/pdf`;
   const payBox = paid
-    ? `<div class="paybox done"><div><b>Merci, cette facture est réglée.</b><p>Paiement de ${money(inv.total_cents, inv.currency)} reçu${inv.paid_at ? " le " + day(inv.paid_at) : ""}.</p></div><a class="dl" href="${pdf}">Télécharger la facture (PDF)</a></div>`
+    ? `<div class="paybox done"><div><b>${inv.recurring ? (inv.sub_parent_id ? "Merci, cette facture d'abonnement est réglée." : "Merci, votre abonnement est actif.") : "Merci, cette facture est réglée."}</b><p>Paiement de ${money(inv.total_cents, inv.currency)} reçu${inv.paid_at ? " le " + day(inv.paid_at) : ""}.</p></div><a class="dl" href="${pdf}">Télécharger la facture (PDF)</a></div>`
     : cancelled ? `<div class="paybox"><div><b>Cette facture a été annulée.</b><p>Aucun paiement n'est demandé.</p></div></div>`
-    : `<div class="paybox"><div><span class="lbl">Montant à régler</span><span class="big">${money(inv.total_cents, inv.currency)}</span>${inv.due_date ? `<p>Échéance : ${day(inv.due_date)}</p>` : ""}</div>
-       ${canPay ? `<form method="post" action="/facture/${esc(inv.token)}/payer" id="payform"><button class="pay" type="submit" id="paybtn">Payer ${money(inv.total_cents, inv.currency)}</button><p class="secure">Paiement sécurisé par carte bancaire avec Stripe</p></form>` : `<p class="secure">Le paiement en ligne n'est pas encore disponible. Contacte ${esc(b.email || b.company)}.</p>`}</div>
+    : `<div class="paybox"><div><span class="lbl">${inv.recurring ? `Abonnement ${PERIOD_ADJ[inv.recurring]}` : "Montant à régler"}</span><span class="big">${money(inv.total_cents, inv.currency)}${inv.recurring ? `<small style="font-size:16px;font-weight:500;color:var(--mut)"> / ${PERIOD[inv.recurring]}</small>` : ""}</span>${inv.recurring ? `<p>Débité automatiquement chaque ${PERIOD[inv.recurring]}, résiliable à tout moment.</p>` : inv.due_date ? `<p>Échéance : ${day(inv.due_date)}</p>` : ""}</div>
+       ${canPay ? `<form method="post" action="/facture/${esc(inv.token)}/payer" id="payform"><button class="pay" type="submit" id="paybtn">${inv.recurring ? `S'abonner · ${money(inv.total_cents, inv.currency)} / ${PERIOD[inv.recurring]}` : `Payer ${money(inv.total_cents, inv.currency)}`}</button><p class="secure">Paiement sécurisé par carte bancaire avec Stripe</p></form>` : `<p class="secure">Le paiement en ligne n'est pas encore disponible. Contacte ${esc(b.email || b.company)}.</p>`}</div>
 `;
   const fromLines = [b.address, b.registration, b.vatNumber ? "N° TVA : " + b.vatNumber : "", [b.email, b.phone].filter(Boolean).join(" · "), b.website].filter(Boolean);
   const toLines = [c.company && c.name ? c.name : "", c.address, c.vat ? "N° TVA : " + c.vat : "", c.email].filter(Boolean);
@@ -453,7 +529,7 @@ ${flash ? `<div class="flash${flash.warn ? " warn" : ""}" role="status">${esc(fl
 <div class="band"></div>
 <header class="top">
   <div>${logo ? `<img class="logo" src="${logo}" alt="${esc(b.company)}">` : `<div class="brandtxt">${esc(b.company)}</div>`}${b.tagline ? `<div class="tag">${esc(b.tagline)}</div>` : ""}</div>
-  <div class="meta"><h1>Facture</h1><div class="num">N° ${esc(inv.number)}</div>${status}</div>
+  <div class="meta"><h1>${inv.recurring ? "Facture d'abonnement" : "Facture"}</h1><div class="num">N° ${esc(inv.number)}</div>${status}</div>
 </header>
 <section class="parties">
   <div><h2>Émise par</h2><p><b>${esc(b.company)}</b></p>${fromLines.map((l) => `<p>${nl(l)}</p>`).join("")}</div>
@@ -526,6 +602,18 @@ body.pp-on{overflow:hidden}
 
 async function checkoutParams(inv) {
   const b = await getBilling();
+  if (inv.recurring) {
+    return {
+      mode: "subscription",
+      locale: "fr",
+      line_items: [{ quantity: 1, price_data: { currency: inv.currency, unit_amount: inv.total_cents, recurring: { interval: inv.recurring },
+        product_data: { name: (inv.title || `Abonnement ${b.company}`).slice(0, 250), description: `Abonnement ${PERIOD_ADJ[inv.recurring]} · ${b.company}`.slice(0, 300) } } }],
+      customer_email: inv.client && inv.client.email ? inv.client.email : undefined,
+      client_reference_id: String(inv.id),
+      metadata: { invoice_id: String(inv.id), invoice_number: inv.number },
+      subscription_data: { description: `${inv.title || "Abonnement"} — ${b.company}`.slice(0, 300), metadata: { invoice_id: String(inv.id) } },
+    };
+  }
   return {
     mode: "payment",
     locale: "fr",

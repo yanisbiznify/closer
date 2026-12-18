@@ -65,6 +65,7 @@ async function setState(v) {
   await q(`INSERT INTO settings (key, value) VALUES ('stripe', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [v]);
 }
 
+const EVENTS = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "invoice.paid", "invoice.payment_failed", "customer.subscription.deleted"];
 const hookUrl = () => (tw.publicUrl() || "") + "/api/stripe/webhook";
 
 // Crée (ou recrée) l'endpoint webhook Stripe et garde son secret de signature
@@ -75,7 +76,14 @@ async function ensureWebhook() {
   const st = await getState();
   const m = mode();
   if (st.webhookId && st.webhookSecret && st.webhookUrl === url && st.mode === m) {
-    try { const w = await call("GET", `/webhook_endpoints/${st.webhookId}`); if (w && w.status === "enabled") return; } catch {}
+    try {
+      const w = await call("GET", `/webhook_endpoints/${st.webhookId}`);
+      if (w && w.status === "enabled") {
+        // les abonnements ajoutent des évènements : on met l'endpoint à jour sans changer son secret
+        if (!EVENTS.every((e) => (w.enabled_events || []).includes(e) || (w.enabled_events || []).includes("*"))) await call("POST", `/webhook_endpoints/${st.webhookId}`, { enabled_events: EVENTS });
+        return;
+      }
+    } catch {}
   }
   // On retire les anciens endpoints CLOSER PRO pour cette URL (secret perdu), puis on en crée un neuf
   try {
@@ -85,7 +93,7 @@ async function ensureWebhook() {
   const w = await call("POST", "/webhook_endpoints", {
     url,
     description: "CLOSER PRO — paiements des factures",
-    enabled_events: ["checkout.session.completed", "checkout.session.async_payment_succeeded"],
+    enabled_events: EVENTS,
   });
   await setState({ ...st, webhookId: w.id, webhookSecret: w.secret, webhookUrl: url, mode: m });
 }

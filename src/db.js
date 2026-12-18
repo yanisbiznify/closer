@@ -130,6 +130,12 @@ async function migrate() {
       viewed_at         TIMESTAMPTZ,
       created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE invoices ADD COLUMN IF NOT EXISTS recurring TEXT;
+    ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_id TEXT;
+    ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_status TEXT;
+    ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_parent_id INTEGER;
+    ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stripe_invoice_id TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS invoices_stripe_invoice_uq ON invoices (stripe_invoice_id) WHERE stripe_invoice_id IS NOT NULL;
     CREATE TABLE IF NOT EXISTS payment_links (
       id           SERIAL PRIMARY KEY,
       label        TEXT NOT NULL,

@@ -1351,3 +1351,5 @@ input,select,textarea{color-scheme:light}
   .qe-l1 .ql-l{grid-column:1/-1}
   .qe-l2,.qs-grid{grid-template-columns:1fr}
 }
+/* Factures : les boutons du haut passent à la ligne au lieu de déborder */
+@media (min-width:821px){#v-billing .head{align-items:flex-start}#v-billing .head .actions{flex:1;flex-wrap:wrap;justify-content:flex-end}}

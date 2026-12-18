@@ -279,9 +279,9 @@ async function invoiceSend(inv, { message } = {}) {
   return sendTemplate(c.email, `Facture ${inv.number}${inv.title ? ` : ${inv.title}` : ""}`, {
     preheader: `${euro(inv.total_cents)} · réglable en ligne par carte`,
     title: `Votre facture ${inv.number}`,
-    intro: message || `Bonjour ${(c.name || "").split(" ")[0] || ""},\n\nVeuillez trouver ci-dessous votre facture. Vous pouvez la consulter et la régler en un clic par carte bancaire.`.replace("Bonjour ,", "Bonjour,"),
-    rows: [["Facture", inv.number], ["Objet", inv.title], ["Montant TTC", euro(inv.total_cents)], due ? ["Échéance", due] : null],
-    cta: { label: `Voir et payer ${euro(inv.total_cents)}`, url },
+    intro: message || (inv.recurring ? `Bonjour ${(c.name || "").split(" ")[0] || ""},\n\nVoici votre facture d'abonnement. Cliquez sur le bouton pour vous abonner : vous saisissez votre carte bancaire une seule fois, puis le paiement est prélevé automatiquement.` : `Bonjour ${(c.name || "").split(" ")[0] || ""},\n\nVeuillez trouver ci-dessous votre facture. Vous pouvez la consulter et la régler en un clic par carte bancaire.`).replace("Bonjour ,", "Bonjour,"),
+    rows: [["Facture", inv.number], ["Objet", inv.title], ["Montant TTC", inv.recurring ? `${euro(inv.total_cents)} / ${inv.recurring === "year" ? "an" : "mois"}` : euro(inv.total_cents)], inv.recurring ? ["Formule", `Abonnement ${inv.recurring === "year" ? "annuel" : "mensuel"}, résiliable à tout moment`] : null, !inv.recurring && due ? ["Échéance", due] : null],
+    cta: { label: inv.recurring ? `S'abonner · ${euro(inv.total_cents)} / ${inv.recurring === "year" ? "an" : "mois"}` : `Voir et payer ${euro(inv.total_cents)}`, url },
     note: `Paiement sécurisé par Stripe. Une question ? Répondez simplement à cet email. ${s.prenom || "Yanis"}`,
   });
 }
