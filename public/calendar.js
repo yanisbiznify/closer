@@ -1,6 +1,6 @@
 /* Biznify — Agenda (Google Agenda + Google Meet) */
 const CAL = { status: null, start: null, events: [], upcoming: [], loading: false };
-let H0 = 7, H1 = 24; const PX = 1.3; // plage horaire adaptée aux RDV de la semaine (heure locale)
+let H0 = 7, H1 = 24; const PX = 2; // plage horaire adaptée aux RDV de la semaine (heure locale)
 const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 const ICON_MEET = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="13" height="12" rx="2"/><path d="M15 10l7-4v12l-7-4"/></svg>`;
 const isMobile = () => window.matchMedia("(max-width:860px)").matches;
@@ -129,7 +129,7 @@ function dayEvents(day) {
   groups.forEach((gr) => { const n = Math.max(...gr.map((x) => x.lane)) + 1; gr.forEach((x) => (x.n = n)); });
   return evs.map(({ e, s, en, lane, n }) => {
     const top = Math.max(0, ((s.getHours() - H0) * 60 + s.getMinutes()) * PX);
-    const h = Math.max(26, ((en - s) / 60000) * PX - 2);
+    const h = Math.max(((en - s) / 60000) < 30 ? 50 : 36, ((en - s) / 60000) * PX - 3);
     const short = (en - s) / 60000 < 45;
     if (top > (H1 - H0) * 60 * PX) return "";
     return `<div class="cal-ev ${e.closer ? "closer" : ""} ${short ? "short" : ""}" data-ev="${esc(e.id)}" title="${esc(e.title)}, ${hm(s)} – ${hm(en)}" style="top:${top}px;height:${h}px;left:calc(${(100 / n) * lane}% + 3px);width:calc(${100 / n}% - 6px)">
