@@ -109,8 +109,9 @@ async function handleMessage(m, { history } = {}) {
       const size = Number(media.node.fileLength || 0);
       if (size && size > MAX_MEDIA) throw new Error("trop lourd");
       const buf = await B.downloadMediaMessage(m, "buffer", {}, { logger: LOG, reuploadRequest: sock.updateMediaMessage });
-      const mime = String(media.node.mimetype || "application/octet-stream").split(";")[0];
-      const r = await q(`INSERT INTO wa_media (data, mime, name, size) VALUES ($1,$2,$3,$4) RETURNING id`, [buf, mime, media.name || null, buf.length]);
+      let mime = String(media.node.mimetype || "application/octet-stream").split(";")[0], data = buf;
+      if ((media.type === "voice" || media.type === "audio") && /ogg|opus/.test(mime)) { const c = await toPlayable(buf); if (c) { data = c; mime = "audio/mp4"; } }
+      const r = await q(`INSERT INTO wa_media (data, mime, name, size) VALUES ($1,$2,$3,$4) RETURNING id`, [data, mime, media.name || null, data.length]);
       stored = { id: r.rows[0].id, type: media.type, mime, name: media.name || null, secs: media.secs || null };
       if ((media.type === "voice" || media.type === "audio") && !m.key.fromMe && config.deepgramApiKey) {
         transcribeBuf(buf, mime).then((t) => t && q(`UPDATE messages SET media_text=$2 WHERE external_id=$1`, [id, t])).catch(() => {});
@@ -257,6 +258,19 @@ async function sendText(lead, text) {
   });
 }
 
+// Les vocaux WhatsApp sont en ogg/opus, que Safari et l'iPhone ne lisent pas : on garde une copie AAC lisible partout
+function toPlayable(buf) {
+  return new Promise((ok) => {
+    const f = path.join(os.tmpdir(), "wa-" + crypto.randomUUID());
+    fs.writeFileSync(f + ".in", buf);
+    execFile("ffmpeg", ["-y", "-i", f + ".in", "-vn", "-c:a", "aac", "-b:a", "48k", "-ac", "1", "-movflags", "+faststart", "-f", "mp4", f + ".m4a"], { timeout: 60000 }, (err) => {
+      let out = null; if (!err) { try { out = fs.readFileSync(f + ".m4a"); } catch {} }
+      for (const x of [f + ".in", f + ".m4a"]) fs.unlink(x, () => {});
+      ok(out);
+    });
+  });
+}
+
 function convertVoice(buf, ext) {
   return new Promise((ok) => {
     const f = path.join(os.tmpdir(), "wa-" + crypto.randomUUID());
@@ -302,6 +316,10 @@ api.post("/wa/logout", wrap(async (req, res) => { await logout(); res.json({ ok:
 api.get("/wa/media/:id", wrap(async (req, res) => {
   const r = await q(`SELECT data, mime, name FROM wa_media WHERE id=$1`, [Number(req.params.id) || 0]);
   const m = r.rows[0]; if (!m) return res.status(404).end();
+  if (/^audio\/(ogg|opus)/.test(m.mime || "")) {
+    const c = await toPlayable(m.data);
+    if (c) { m.data = c; m.mime = "audio/mp4"; q(`UPDATE wa_media SET data=$2, mime='audio/mp4', size=$3 WHERE id=$1`, [Number(req.params.id), c, c.length]).catch(() => {}); }
+  }
   const buf = m.data, total = buf.length;
   res.set({ "Content-Type": m.mime || "application/octet-stream", "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
   const safe = String(m.name || "fichier").replace(/[^\w.\- ]/g, "_");
