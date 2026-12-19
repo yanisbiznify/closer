@@ -10,6 +10,7 @@ const ICON_NOTE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 
 /* ---------- Pipeline ---------- */
 async function loadPipeline() {
+  if (typeof CV !== "undefined" && !CV.status) api("/inbox/status").then((st) => { CV.status = st; }).catch(() => {});
   if (typeof loadLists === "function") { await loadLists(); const o = $("#dl-list").innerHTML; $("#pl-list").innerHTML = o; $("#pl-list").value = CRM.list; }
   try {
     const d = await api("/pipeline" + (CRM.list ? "?list=" + CRM.list : ""));
@@ -39,6 +40,7 @@ function cardHTML(l) {
     ${l.status === "rappel" && l.callback_at ? `<div class="card-cb">Rappel ${esc(dt(l.callback_at))}</div>` : ""}
     <div class="card-f">
       <button class="ic call" data-act="call" title="Appeler ${esc(fmtPhone(l.phone))}" ${l.phone ? "" : "disabled"}>${ICON_PHONE}</button>
+      <button class="ic wa" data-act="wa" title="${waNumber(l.phone) ? "Ouvrir la conversation WhatsApp" : "Pas de numéro WhatsApp valide"}" ${waNumber(l.phone) ? "" : "disabled"}>${ICON_WA}</button>
       ${maps ? `<a class="ic" href="${esc(maps)}" target="_blank" rel="noopener" title="Fiche Google Maps" data-act="maps">${ICON_MAP}</a>` : ""}
       ${l.notes ? `<span class="ic" title="${esc(l.notes.slice(0, 200))}">${ICON_NOTE}</span>` : ""}
       ${l.attempts ? `<span class="small muted" style="margin-left:auto">${l.attempts} appel${l.attempts > 1 ? "s" : ""}</span>` : ""}
@@ -73,6 +75,12 @@ board.addEventListener("click", (e) => {
   const l = CRM.leads.find((x) => String(x.id) === card.dataset.id); if (!l) return;
   const act = e.target.closest("[data-act]");
   if (act && act.dataset.act === "maps") return;
+  if (act && act.dataset.act === "wa") {
+    e.preventDefault();
+    if (typeof CV !== "undefined" && CV.status && CV.status.wa && CV.status.wa.ready) openConversation(l.id, "whatsapp");
+    else window.open(waLink(l), "_blank", "noopener");
+    return;
+  }
   if (act && act.dataset.act === "call") { e.preventDefault(); phoneCall(l, { onDone: () => loadPipeline() }); return; }
   openLead(l.id);
 });
