@@ -1373,3 +1373,8 @@ input,select,textarea{color-scheme:light}
 #v-calendar .up-t b{font-size:14px}
 #v-calendar .up-t span{font-size:13px}
 @media (max-width:1100px){#v-calendar .cal-wrap{grid-template-columns:1fr}}
+
+/* Bouton WhatsApp de la fiche prospect */
+.btn.wa{background:#25D366;border-color:#25D366;color:#fff;display:inline-flex;align-items:center;gap:7px;text-decoration:none}
+.btn.wa:hover{filter:brightness(.94)}
+.btn.wa[disabled]{opacity:.45;cursor:not-allowed}
