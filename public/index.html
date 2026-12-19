@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css?v=39">
+<link rel="stylesheet" href="/app.css?v=40">
 </head>
 <body>
 <div class="shell">
@@ -188,7 +188,7 @@
       <!-- AGENDA -->
       <section class="view" id="v-conversations">
         <div class="head">
-          <div><h1>Conversations</h1><p>Écris à tes prospects par SMS ou par email, depuis un seul fil par prospect.</p></div>
+          <div><h1>Conversations</h1><p>Écris à tes prospects sur WhatsApp, par SMS ou par email, depuis un seul fil par prospect.</p></div>
           <div class="actions"><button class="btn primary" id="cv-new">Nouveau message</button></div>
         </div>
         <div id="cv-setup"></div>
@@ -197,6 +197,7 @@
             <div class="cv-tools">
               <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="cv-q" placeholder="Rechercher" aria-label="Rechercher une conversation"></div>
               <div class="seg" id="cv-filter"><button data-f="all" class="on">Toutes</button><button data-f="unread">Non lues</button></div>
+              <div class="cv-chips" id="cv-chans" role="group" aria-label="Filtrer par canal"><button data-c="all" class="on">Tous</button><button data-c="whatsapp" class="wa">WhatsApp</button><button data-c="sms">SMS</button><button data-c="email">Email</button></div>
             </div>
             <div class="cv-list" id="cv-list"></div>
           </aside>
@@ -579,7 +580,7 @@
 <script src="/vendor/xlsx/xlsx.full.min.js" defer></script>
 <script src="/phone.js?v=9"></script>
 <script src="/dialer.js?v=18"></script>
-<script src="/crm.js?v=12"></script>
+<script src="/crm.js?v=13"></script>
 <script src="/calendar.js?v=11"></script>
 <script src="/billing.js?v=6"></script>
 <script src="/quotes.js?v=3"></script>
@@ -589,7 +590,7 @@
 <script src="/meetings.js?v=2"></script>
 <script src="/revenue.js?v=1"></script>
 <script src="/goals.js?v=2"></script>
-<script src="/inbox.js?v=2"></script>
+<script src="/inbox.js?v=3"></script>
 <script src="/automations.js?v=2"></script>
 <script src="/booking-admin.js?v=1"></script>
 <script src="/notifications.js?v=1"></script>

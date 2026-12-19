@@ -1378,3 +1378,36 @@ input,select,textarea{color-scheme:light}
 .btn.wa{background:#25D366;border-color:#25D366;color:#fff;display:inline-flex;align-items:center;gap:7px;text-decoration:none}
 .btn.wa:hover{filter:brightness(.94)}
 .btn.wa[disabled]{opacity:.45;cursor:not-allowed}
+
+/* Conversations : WhatsApp + design plus chaleureux */
+.cv-item{display:flex;gap:12px;align-items:flex-start;padding:14px 16px}
+.cv-i-body{flex:1;min-width:0}
+.cv-av{position:relative;flex:none;width:42px;height:42px;border-radius:50%;background:var(--raised);color:var(--text-2);display:inline-flex;align-items:center;justify-content:center;font:600 14px var(--title)}
+.cv-item.unread .cv-av{background:var(--or-dim);color:var(--or)}
+.cv-chb{position:absolute;right:-3px;bottom:-3px;width:18px;height:18px;border-radius:50%;border:2px solid var(--panel);display:inline-flex;align-items:center;justify-content:center;color:#fff;background:var(--mut)}
+.cv-chb svg{width:10px;height:10px}
+.cv-chb.whatsapp{background:#25D366}.cv-chb.sms{background:var(--or)}.cv-chb.email{background:#6B7280}
+.cv-chips{display:flex;gap:6px;flex-wrap:wrap}
+.cv-chips button{border:1px solid var(--line);background:transparent;color:var(--text-2);border-radius:999px;padding:5px 12px;font:500 12.5px var(--body, inherit);cursor:pointer}
+.cv-chips button:hover{background:var(--hover)}
+.cv-chips button.on{background:var(--text);border-color:var(--text);color:var(--bg,#fff)}
+.cv-chips button.wa.on{background:#25D366;border-color:#25D366;color:#fff}
+.cv-empty{display:flex;flex-direction:column;align-items:center;gap:10px}
+.cv-msgs{gap:12px;padding:22px 24px;background:linear-gradient(180deg,rgba(11,18,32,.012),rgba(11,18,32,.03))}
+.cv-bub{font-size:14px;line-height:1.55;padding:10px 14px;border-radius:16px;box-shadow:0 1px 1px rgba(11,18,32,.05)}
+.cv-msg{max-width:min(600px,80%)}
+.cv-msg.whatsapp.out .cv-bub{background:#D9FDD3;color:#0B1220;border-bottom-right-radius:5px}
+.cv-msg.whatsapp.in .cv-bub{background:#fff;border:1px solid var(--line-soft);border-bottom-left-radius:5px}
+.cv-meta .cvi-whatsapp{color:#25D366}
+.cv-read{color:#34B7F1;font-weight:600}
+.cv-chans button.wa.on{background:#25D366;color:#fff}
+.cv-chans button.wa:not(.on) svg{color:#25D366}
+.cv-win{font-size:12.5px;border-radius:8px;padding:7px 10px}
+.cv-win.open{background:#E7F8EC;color:#176B34}
+.cv-win.closed{background:var(--mid-bg);color:var(--mid)}
+.cv-compose textarea[readonly]{background:var(--raised);color:var(--text-2);cursor:default}
+.cv-chan.wa{background:#E7F8EC;border-color:#BFE8CB}
+.cv-chan.wa .cv-ic{color:#25D366;width:26px;height:26px}
+.cv-how{margin-top:8px;font-size:13px}.cv-how summary{cursor:pointer;font-weight:600;color:var(--text)}
+.cv-how ol{margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px;color:var(--text-2)}
+.cv-how code{background:rgba(11,18,32,.07);padding:1px 6px;border-radius:5px;font-size:12px;word-break:break-all;user-select:all}

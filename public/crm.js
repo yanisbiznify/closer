@@ -161,6 +161,10 @@ async function renderLead() {
     <div class="block"><h3>Historique des appels</h3><div id="ld-hist"><div class="skeleton" style="width:50%"></div></div></div>
     <div class="ld-meta small muted">${l.list_name ? `Liste « ${esc(l.list_name)} », ` : ""}${l.source ? `source ${esc(l.source)}, ` : ""}ajouté le ${esc(fmtDate(l.created_at))}</div>
     <div style="margin-top:16px"><button class="btn danger" id="ld-del">Supprimer ce prospect</button></div>`;
+  if (typeof CV !== "undefined" && !CV.status) api("/inbox/status").then((st) => { CV.status = st; }).catch(() => {});
+  const waBtn = $("#ld-wa"); if (waBtn) waBtn.onclick = (e) => {
+    if (typeof CV !== "undefined" && CV.status && CV.status.wa && CV.status.wa.ready) { e.preventDefault(); const lead = LD.lead; closeLead(); openConversation(lead.id, "whatsapp"); }
+  };
   $("#ld-call").onclick = () => phoneCall(LD.lead, { onDone: () => { if ($("#v-pipeline").classList.contains("on")) loadPipeline(); } });
   $("#ld-stage").onchange = (e) => saveLead({ stage: e.target.value });
   if (typeof loadLeadMoney === "function") loadLeadMoney(l.id);

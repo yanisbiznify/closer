@@ -35,6 +35,8 @@ const config = {
   cloudflareToken: env("CLOUDFLARE_API_TOKEN"),
   bookingUrl: env("BOOKING_URL"),
   twilioSmsFrom: env("TWILIO_SMS_FROM"), // numéro d'envoi des SMS, si différent du numéro d'appel
+  twilioWhatsappFrom: env("TWILIO_WHATSAPP_FROM"), // numéro WhatsApp Business enregistré chez Twilio (ex. +33612345678)
+  twilioWhatsappTemplate: env("TWILIO_WHATSAPP_TEMPLATE_SID"), // modèle approuvé (Content SID HX…) pour écrire en premier
 
   // Agenda (Google)
   googleClientId: env("GOOGLE_CLIENT_ID"),

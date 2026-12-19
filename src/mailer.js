@@ -326,9 +326,9 @@ async function quoteSigned(qt, depositUrl) {
 
 async function replyReceived(lead, channel, body) {
   const n = await getNotif();
-  if (!(channel === "sms" ? n.owner.reply_sms : n.owner.reply_email)) return;
+  if (!(channel === "email" ? n.owner.reply_email : n.owner.reply_sms)) return;
   const to = await ownerEmail(); if (!to) return;
-  await sendTemplate(to, `${leadName(lead)} t'a répondu par ${channel === "sms" ? "SMS" : "email"}`, {
+  await sendTemplate(to, `${leadName(lead)} t'a répondu par ${channel === "sms" ? "SMS" : channel === "whatsapp" ? "WhatsApp" : "email"}`, {
     audience: "owner", preheader: String(body || "").slice(0, 120),
     title: `Nouveau message de ${leadName(lead)}`,
     intro: lead.company ? `${lead.company} · ${lead.phone || ""}` : lead.phone || "",
