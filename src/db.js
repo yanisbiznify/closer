@@ -135,6 +135,7 @@ async function migrate() {
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_mime TEXT;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_name TEXT;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_secs INTEGER;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_text TEXT;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS recurring TEXT;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_id TEXT;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_status TEXT;

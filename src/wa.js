@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { q } = require("./db");
 const tw = require("./twilio");
+const config = require("./config");
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const MAX_MEDIA = 40 * 1024 * 1024;
@@ -111,6 +112,9 @@ async function handleMessage(m, { history } = {}) {
       const mime = String(media.node.mimetype || "application/octet-stream").split(";")[0];
       const r = await q(`INSERT INTO wa_media (data, mime, name, size) VALUES ($1,$2,$3,$4) RETURNING id`, [buf, mime, media.name || null, buf.length]);
       stored = { id: r.rows[0].id, type: media.type, mime, name: media.name || null, secs: media.secs || null };
+      if ((media.type === "voice" || media.type === "audio") && !m.key.fromMe && config.deepgramApiKey) {
+        transcribeBuf(buf, mime).then((t) => t && q(`UPDATE messages SET media_text=$2 WHERE external_id=$1`, [id, t])).catch(() => {});
+      }
     } catch (e) {
       body = (body ? body + "\n" : "") + "[Pièce jointe non téléchargée : à ouvrir dans WhatsApp]";
     }
@@ -120,6 +124,16 @@ async function handleMessage(m, { history } = {}) {
     from, name: m.pushName || "", body, extId: id, media: stored, outgoing: !!m.key.fromMe,
     at: m.messageTimestamp ? new Date(Number(m.messageTimestamp) * 1000) : null, silent: !!history,
   });
+}
+
+async function transcribeBuf(buf, mime) {
+  if (!config.deepgramApiKey) throw new Error("La transcription n'est pas configurée (DEEPGRAM_API_KEY dans Railway)");
+  const p = new URLSearchParams({ model: config.deepgramModel || "nova-3", smart_format: "true", punctuate: "true", detect_language: "true" });
+  const res = await fetch("https://api.deepgram.com/v1/listen?" + p, { method: "POST", headers: { Authorization: `Token ${config.deepgramApiKey}`, "Content-Type": mime || "audio/ogg" }, body: buf });
+  if (!res.ok) throw new Error("Transcription impossible (" + res.status + ")");
+  const j = await res.json();
+  const t = j.results && j.results.channels && j.results.channels[0] && j.results.channels[0].alternatives[0] ? j.results.channels[0].alternatives[0].transcript : "";
+  return (t || "").trim();
 }
 
 const RANK = ["queued", "accepted", "sent", "delivered", "read"];
@@ -300,6 +314,19 @@ api.get("/wa/media/:id", wrap(async (req, res) => {
     b = Math.min(b, total - 1);
     res.status(206).set({ "Content-Range": `bytes ${a}-${b}/${total}`, "Content-Length": b - a + 1 }).end(buf.subarray(a, b + 1));
   } else res.set("Content-Length", total).end(buf);
+}));
+
+api.post("/wa/transcribe/:id", wrap(async (req, res) => {
+  const m = (await q(`SELECT id, media_id, media_text FROM messages WHERE id=$1 AND channel='whatsapp' AND media_id IS NOT NULL`, [Number(req.params.id) || 0])).rows[0];
+  if (!m) return res.status(404).json({ error: "Message introuvable" });
+  if (m.media_text) return res.json({ text: m.media_text });
+  const med = (await q(`SELECT data, mime FROM wa_media WHERE id=$1`, [m.media_id])).rows[0];
+  try {
+    const t = await transcribeBuf(med.data, med.mime);
+    const text = t || "(aucune parole détectée)";
+    await q(`UPDATE messages SET media_text=$2 WHERE id=$1`, [m.id, text]);
+    res.json({ text });
+  } catch (e) { res.status(502).json({ error: e.message }); }
 }));
 
 const dec = (v) => { try { return decodeURIComponent(v || ""); } catch { return ""; } };

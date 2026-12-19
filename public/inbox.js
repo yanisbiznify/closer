@@ -90,7 +90,7 @@ function renderList() {
       <span class="cv-i-body">
       <div class="cv-i-top"><b>${esc(cvName(c))}</b><span>${cvWhen(c.last_at)}</span></div>
       ${c.company && cvName(c) !== c.company ? `<div class="cv-i-co">${esc(c.company)}</div>` : ""}
-      <div class="cv-i-last"><span class="txt">${c.last_direction === "out" ? "Toi : " : ""}${esc((c.last_channel === "email" && c.last_subject ? c.last_subject + " — " : "") + (c.last_body || "").replace(/\s+/g, " ")).slice(0, 140)}</span>${c.unread ? `<span class="cv-dot" aria-label="${c.unread} non lu${c.unread > 1 ? "s" : ""}">${c.unread}</span>` : ""}</div>
+      <div class="cv-i-last"><span class="txt">${c.last_direction === "out" ? "Toi : " : ""}${esc(({ voice: "🎤 Vocal", audio: "🎵 Audio", image: "📷 Photo", video: "🎥 Vidéo", document: "📄 Document", sticker: "Sticker" }[c.last_media] || "") + " " + (c.last_channel === "email" && c.last_subject ? c.last_subject + " — " : "") + (c.last_body || "").replace(/\s+/g, " ")).trim().slice(0, 140)}</span>${c.unread ? `<span class="cv-dot" aria-label="${c.unread} non lu${c.unread > 1 ? "s" : ""}">${c.unread}</span>` : ""}</div>
       </span>
     </button>`).join("");
   $$("#cv-list .cv-item").forEach((b) => (b.onclick = () => openConversation(Number(b.dataset.id))));

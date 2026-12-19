@@ -26,7 +26,8 @@ function waMediaHtml(m) {
   if (t === "voice" || t === "audio") return `<div class="wa-voice" data-src="${u}" data-secs="${Number(m.media_secs) || 0}">
       <button class="wa-play" aria-label="Lire">▶</button>
       <div class="wa-track"><i class="wa-bars"></i><b class="wa-fill"><i class="wa-bars on"></i></b></div>
-      <span class="wa-dur">${waDur(m.media_secs)}</span></div>`;
+      <span class="wa-dur">${waDur(m.media_secs)}</span></div>
+    <div class="wa-tr" data-mid="${m.id}">${m.media_text ? `<span>${esc(m.media_text)}</span>` : `<button type="button" class="wa-tr-btn">📝 Lire le texte</button>`}</div>`;
   return `<a class="wa-doc" href="${u}?dl=1" download="${esc(m.media_name || "fichier")}"><span class="wa-doc-ic">📄</span><span class="wa-doc-n"><b>${esc(m.media_name || "Document")}</b><small>${esc((m.media_mime || "").split("/").pop().toUpperCase())}</small></span><span class="wa-doc-dl">⬇</span></a>`;
 }
 
@@ -50,9 +51,15 @@ function waAfterRender() {
   });
   box.onclick = (e) => {
     const img = e.target.closest(".wa-img"); if (img) return waLightbox(img.dataset.full);
+    const tb = e.target.closest(".wa-tr-btn"); if (tb) return waTranscribe(tb);
     const pl = e.target.closest(".wa-play"); if (pl) return waToggle(pl.closest(".wa-voice"));
     const tr = e.target.closest(".wa-track"); if (tr && WA_AUDIO && WA_AUDIO.v === tr.closest(".wa-voice")) { const r = tr.getBoundingClientRect(); const d = WA_AUDIO.a.duration; if (isFinite(d)) WA_AUDIO.a.currentTime = d * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); }
   };
+}
+async function waTranscribe(btn) {
+  const box = btn.closest(".wa-tr"); btn.disabled = true; btn.textContent = "Transcription…";
+  try { const r = await api(`/wa/transcribe/${box.dataset.mid}`, { method: "POST" }); box.innerHTML = `<span>${esc(r.text)}</span>`; }
+  catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "📝 Lire le texte"; }
 }
 function waToggle(v) {
   if (WA_AUDIO && WA_AUDIO.v === v) { WA_AUDIO.a.paused ? WA_AUDIO.a.play() : WA_AUDIO.a.pause(); return; }

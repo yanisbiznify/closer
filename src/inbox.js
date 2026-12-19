@@ -347,7 +347,7 @@ api.get("/conversations", wrap(async (req, res) => {
   const term = String(req.query.q || "").trim().toLowerCase();
   const r = await q(
     `SELECT l.id, l.name, l.first_name, l.last_name, l.company, l.phone, l.email, l.stage,
-            m.channel AS last_channel, m.direction AS last_direction, m.body AS last_body, m.subject AS last_subject, m.created_at AS last_at, m.status AS last_status,
+            m.channel AS last_channel, m.direction AS last_direction, m.body AS last_body, m.subject AS last_subject, m.media_type AS last_media, m.created_at AS last_at, m.status AS last_status,
             (SELECT count(*) FROM messages u WHERE u.lead_id=l.id AND u.direction='in' AND u.read_at IS NULL)::int AS unread
        FROM leads l
        JOIN LATERAL (SELECT * FROM messages x WHERE x.lead_id=l.id ORDER BY x.created_at DESC LIMIT 1) m ON true
@@ -363,7 +363,7 @@ api.get("/conversations", wrap(async (req, res) => {
 api.get("/conversations/:leadId", wrap(async (req, res) => {
   const l = (await q(`SELECT l.*, li.name AS list_name FROM leads l LEFT JOIN lists li ON li.id=l.list_id WHERE l.id=$1`, [req.params.leadId])).rows[0];
   if (!l) return res.status(404).json({ error: "Prospect introuvable" });
-  const m = await q(`SELECT id, channel, direction, address, subject, body, status, error, created_at, read_at, media_id, media_type, media_mime, media_name, media_secs FROM messages WHERE lead_id=$1 ORDER BY created_at ASC LIMIT 500`, [l.id]);
+  const m = await q(`SELECT id, channel, direction, address, subject, body, status, error, created_at, read_at, media_id, media_type, media_mime, media_name, media_secs, media_text FROM messages WHERE lead_id=$1 ORDER BY created_at ASC LIMIT 500`, [l.id]);
   if (req.query.markRead !== "0") await q(`UPDATE messages SET read_at=now() WHERE lead_id=$1 AND direction='in' AND read_at IS NULL`, [l.id]);
   res.json({ lead: l, messages: m.rows });
 }));
