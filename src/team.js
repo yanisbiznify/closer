@@ -45,7 +45,7 @@ const RULES = [
   [/^\/(dialer|objections)/, ["dialer"]],
   [/^\/(pipeline|leads|lists|ghl\/)/, ["pipeline", "dialer", "prospect"]],
   [/^\/prospect/, ["prospect"]],
-  [/^\/(conversations|inbox)/, ["conversations"]],
+  [/^\/(conversations|inbox|wa)\b/, ["conversations"]],
   [/^\/(calendar|booking|google)/, ["calendar"]],
   [/^\/(billing|invoices|quotes|payment-links|stripe)/, ["billing"]],
   [/^\/revenue/, ["revenue"]],

@@ -69,16 +69,13 @@ function renderSetup() {
   const s = CV.status; if (!s) return;
   const items = [];
   if (!s.email.ready) items.push(`<div class="cv-chan"><span class="cv-ic">${CV_ICON.email}</span><div class="grow"><b>Email</b><p>${esc(s.email.reason)}</p></div>${s.email.connected !== undefined && /Google/.test(s.email.reason) && !/Railway/.test(s.email.reason) ? `<a class="btn primary" href="/api/google/auth?ret=conversations">${s.email.connected ? "Autoriser Gmail" : "Connecter Google"}</a>` : ""}</div>`);
-  if (s.wa && !s.wa.ready) items.push(`<div class="cv-chan wa"><span class="cv-ic">${CV_ICON.whatsapp}</span><div class="grow"><b>Branche ton WhatsApp</b><p>${esc(s.wa.reason || "WhatsApp indisponible")}</p>${s.wa.setup ? `<details class="cv-how"><summary>Comment faire (10 minutes)</summary><ol>
-        <li>Dans <b>Twilio</b> : Messaging › Senders › <b>WhatsApp senders</b> › « Create new sender », avec ton numéro dédié à la prospection. Twilio te guide pour la vérification Meta de ton entreprise.</li>
-        <li>Dans la configuration de ce sender, colle ce lien dans <b>« Incoming messages »</b> (méthode POST) : <code>${esc(s.wa.hook || "https://admin.biznify.pro/api/twilio/whatsapp")}</code></li>
-        <li>Dans <b>Railway › Variables</b>, ajoute <code>TWILIO_WHATSAPP_FROM</code> avec ton numéro (ex. <code>+33612345678</code>).</li>
-        <li>Pour écrire en premier : dans Twilio › <b>Content Template Builder</b>, crée un modèle texte « Bonjour {{1}}, c'est Yanis de Biznify… » et fais-le valider par Meta. Ajoute son identifiant dans Railway : <code>TWILIO_WHATSAPP_TEMPLATE_SID</code>.</li></ol></details>` : ""}</div><button class="btn ghost" id="cv-sms-retry">Revérifier</button></div>`);
+  { const w = waSetupItem(s); if (w) items.push(w); }
   if (!s.sms.ready) items.push(`<div class="cv-chan"><span class="cv-ic">${CV_ICON.sms}</span><div class="grow"><b>SMS</b><p>${esc(s.sms.reason || "SMS indisponible")}</p></div><button class="btn ghost" id="cv-sms-retry">Revérifier</button></div>`);
   if (s.email.ready && s.email.receive && !s.email.receive.ready) items.push(`<div class="cv-chan"><span class="cv-ic">${CV_ICON.email}</span><div class="grow"><b>Réponses par email</b><p>${esc(s.email.receive.reason)}. Tes emails partent bien de ${esc(s.email.from)}.</p></div>${/Railway/.test(s.email.receive.reason) ? "" : `<a class="btn primary" href="/api/google/auth?ret=conversations">${s.email.connected ? "Autoriser Gmail" : "Connecter Google"}</a>`}</div>`);
   if (s.email.ready && s.email.error) items.push(`<div class="cv-chan"><span class="cv-ic">${CV_ICON.email}</span><div class="grow"><b>Réception des emails</b><p>${esc(s.email.error)}</p></div></div>`);
   $("#cv-setup").innerHTML = items.length ? `<div class="cv-setup">${items.join("")}</div>` : "";
   cvFit();
+  waBindSetup();
   const rb = $("#cv-sms-retry"); if (rb) rb.onclick = async () => { rb.disabled = true; await cvStatus(true); renderSetup(); if (CV.thread) renderComposer(); };
 }
 
@@ -144,10 +141,11 @@ function renderThread(scroll) {
       ${l.phone ? `<button class="btn ghost" id="cv-call">${ICON_PHONE.replace("<svg", '<svg width="15" height="15"')}<span class="cv-lbl">Appeler</span></button>` : ""}
       <button class="btn ghost" id="cv-lead" aria-label="Fiche prospect">${ICON_NOTE.replace("<svg", '<svg width="15" height="15"')}<span class="cv-lbl">Fiche prospect</span></button>
     </header>
-    <div class="cv-msgs" id="cv-msgs">${messages.length ? messages.map((m) => {
+    <div class="cv-msgs ${CV.channel === "whatsapp" ? "wa-bg" : ""}" id="cv-msgs">${messages.length ? messages.map((m) => {
       const d = new Date(m.created_at).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
       const sep = d !== day ? `<div class="cv-day">${esc(d)}</div>` : ""; day = d;
       const fail = m.status === "failed" || m.status === "undelivered";
+      if (m.channel === "whatsapp") return sep + waMsgHtml(m);
       return `${sep}<div class="cv-msg ${m.direction} ${m.channel}">
         <div class="cv-bub">${m.channel === "email" && m.subject ? `<div class="cv-subj">${esc(m.subject)}</div>` : ""}${esc(m.body).replace(/\n/g, "<br>")}</div>
         <div class="cv-meta"><span class="cv-ic sm cvi-${m.channel}">${CV_ICON[m.channel]}</span>${CH_LABEL[m.channel] || "Email"} · <time title="${esc(cvFull(m.created_at))}">${new Date(m.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</time>${m.direction === "out" ? ` · ${fail ? `<span class="cv-fail">Non distribué${m.error ? " : " + esc(m.error) : ""}</span>` : m.status === "read" ? `<span class="cv-read">✓✓ Lu</span>` : m.status === "delivered" ? "✓✓ Distribué" : m.status === "sent" ? "✓ Envoyé" : m.status === "queued" || m.status === "accepted" || m.status === "sending" ? "En cours d'envoi" : esc(m.status || "")}` : ""}</div>
@@ -157,6 +155,7 @@ function renderThread(scroll) {
   renderComposer();
   if (sameLead && keepText != null) { $("#cv-text").value = keepText; if ($("#cv-subj") && keepSubj != null) $("#cv-subj").value = keepSubj; updateCount(); }
   else if (draft.text) { $("#cv-text").value = draft.text; updateCount(); }
+  waAfterRender();
   const box = $("#cv-msgs"); if (scroll) box.scrollTop = box.scrollHeight;
   $(".cv-back").onclick = () => { $("#v-conversations").classList.remove("cv-open"); cvFit(); };
   cvFit();
@@ -168,10 +167,11 @@ function renderComposer() {
   if (!CV.thread) return;
   const l = CV.thread.lead, s = CV.status || { sms: {}, email: {}, wa: {} };
   s.wa = s.wa || {};
-  const win = waWindow(CV.thread.messages);
+  const free = !!s.wa.free;
+  const win = free ? { open: true, left: 0 } : waWindow(CV.thread.messages);
   const tplMode = CV.channel === "whatsapp" && s.wa.ready && !win.open && s.wa.template;
   const can = {
-    whatsapp: !l.phone ? "Ce prospect n'a pas de numéro" : !s.wa.ready ? (s.wa.reason || "WhatsApp indisponible") : (!win.open && !s.wa.template ? "Fenêtre de 24 h fermée : pour écrire en premier, WhatsApp impose un modèle approuvé par Meta. Ajoute-le dans Railway (TWILIO_WHATSAPP_TEMPLATE_SID)." : null),
+    whatsapp: !l.phone ? "Ce prospect n'a pas de numéro" : !s.wa.ready ? (s.wa.reason || "WhatsApp indisponible") : (!free && !win.open && !s.wa.template ? "Fenêtre de 24 h fermée : pour écrire en premier, WhatsApp impose un modèle approuvé par Meta. Ajoute-le dans Railway (TWILIO_WHATSAPP_TEMPLATE_SID)." : null),
     sms: !l.phone ? "Ce prospect n'a pas de numéro" : !s.sms.ready ? (s.sms.reason || "SMS indisponible") : null,
     email: !l.email ? "Ce prospect n'a pas d'email : ajoute-le sur sa fiche" : !s.email.ready ? (s.email.reason || "Email indisponible") : null,
   };
@@ -189,7 +189,7 @@ function renderComposer() {
       <select id="cv-tpl" aria-label="Insérer un modèle"><option value="">Modèles</option>${CV_TEMPLATES.map(([n], i) => `<option value="${i}">${esc(n)}</option>`).join("")}</select>
     </div>
     ${can[ch] ? `<div class="cv-warn">${esc(can[ch])}</div>` : ""}
-    ${ch === "whatsapp" && s.wa.ready ? (win.open ? `<div class="cv-win open">Conversation ouverte : écris librement pendant encore ${waLeft(win.left)}.</div>` : tplMode ? `<div class="cv-win closed">Premier message : il part avec ton modèle approuvé par Meta. Dès que ${esc(cvName(l))} répond, tu écris librement pendant 24 h.</div>` : "") : ""}
+    ${ch === "whatsapp" && s.wa.ready && !free ? (win.open ? `<div class="cv-win open">Conversation ouverte : écris librement pendant encore ${waLeft(win.left)}.</div>` : tplMode ? `<div class="cv-win closed">Premier message : il part avec ton modèle approuvé par Meta. Dès que ${esc(cvName(l))} répond, tu écris librement pendant 24 h.</div>` : "") : ""}
     ${ch === "email" ? `<input id="cv-subj" placeholder="Objet" aria-label="Objet" value="${esc(last && last.subject ? (/^re\s*:/i.test(last.subject) ? last.subject : "Re: " + last.subject) : "")}">` : ""}
     <div class="cv-c-row">
       <textarea id="cv-text" rows="3" placeholder="${ch === "sms" ? "Ton SMS…" : ch === "whatsapp" ? "Ton message WhatsApp…" : "Ton email…"}" aria-label="Message" ${tplMode ? "readonly" : ""}></textarea>
@@ -198,7 +198,7 @@ function renderComposer() {
     <div class="cv-c-foot"><span id="cv-count" class="small muted"></span><span class="small muted">Ctrl + Entrée pour envoyer</span></div>`;
   $("#cv-text").value = prevText;
   if (tplMode) { const first = l.first_name || (l.name || "").split(" ")[0] || ""; $("#cv-text").value = s.wa.templateText ? s.wa.templateText.replace(/\{\{\s*1\s*\}\}/g, first).replace(/Bonjour ,/g, "Bonjour,") : "Ton modèle WhatsApp approuvé sera envoyé."; }
-  $$(".cv-chans button").forEach((b) => (b.onclick = () => { CV.channel = b.dataset.ch; renderComposer(); $("#cv-text").focus(); }));
+  $$(".cv-chans button").forEach((b) => (b.onclick = () => { CV.channel = b.dataset.ch; const mb = $("#cv-msgs"); if (mb) mb.classList.toggle("wa-bg", CV.channel === "whatsapp"); renderComposer(); $("#cv-text").focus(); }));
   $("#cv-text").oninput = () => { CV.drafts[l.id] = { text: $("#cv-text").value }; updateCount(); };
   $("#cv-text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
   $("#cv-tpl").onchange = (e) => {
@@ -213,10 +213,11 @@ function renderComposer() {
   };
   $("#cv-send").onclick = send;
   updateCount();
+  if (ch === "whatsapp" && free && s.wa.ready) waComposer();
 }
 
 function updateCount() {
-  const t = $("#cv-text"); if (!t) return;
+  const t = $("#cv-text"); if (!t || !$("#cv-count")) return;
   const v = t.value;
   if (CV.channel === "sms") {
     const p = smsParts(v);
@@ -230,7 +231,8 @@ async function send() {
   const text = $("#cv-text").value.trim();
   if (!text) { toast("Écris un message"); return; }
   const tplSend = CV.channel === "whatsapp" && $("#cv-text").readOnly;
-  b.disabled = true; b.innerHTML = `<span class="spin"></span>Envoi`;
+  const round = b.classList.contains("wa-round"), oldHtml = b.innerHTML;
+  b.disabled = true; b.innerHTML = round ? `<span class="spin"></span>` : `<span class="spin"></span>Envoi`;
   try {
     await api(`/conversations/${l.id}/send`, { method: "POST", body: JSON.stringify({ channel: CV.channel, body: text, subject: $("#cv-subj") ? $("#cv-subj").value : "" }) });
     $("#cv-text").value = ""; delete CV.drafts[l.id];
@@ -238,7 +240,7 @@ async function send() {
     await loadThread(l.id);
     loadConversations(true);
   } catch (e) { toast(e.message); }
-  if ($("#cv-send")) { $("#cv-send").disabled = false; $("#cv-send").textContent = $("#cv-text").readOnly ? "Envoyer le modèle" : "Envoyer"; }
+  if ($("#cv-send")) { const sb = $("#cv-send"); sb.disabled = false; if (sb.classList.contains("wa-round")) { if ($("#cv-text")) $("#cv-text").dispatchEvent(new Event("input")); } else sb.textContent = $("#cv-text").readOnly ? "Envoyer le modèle" : "Envoyer"; }
 }
 
 /* ---------- Nouveau message ---------- */

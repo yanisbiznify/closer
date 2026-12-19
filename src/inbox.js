@@ -5,6 +5,7 @@ const { q, getSettings } = require("./db");
 const tw = require("./twilio");
 const google = require("./google");
 const mailer = require("./mailer");
+const wa = require("./wa");
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const smsFrom = () => config.twilioSmsFrom || config.twilioCallerId || null;
@@ -109,13 +110,15 @@ async function waTemplateText() {
 }
 async function waStatus() {
   const hook = waHook();
-  if (!tw.enabled()) return { ready: false, reason: "Ajoute tes identifiants Twilio dans Railway", hook };
-  if (!waFrom()) return { ready: false, setup: true, hook, reason: "WhatsApp n'est pas encore branché. Enregistre ton numéro WhatsApp Business chez Twilio, puis ajoute-le dans Railway (TWILIO_WHATSAPP_FROM)." };
-  return { ready: true, from: waFrom(), hook, template: !!config.twilioWhatsappTemplate, templateText: await waTemplateText() };
+  const conn = wa.status();
+  if (wa.isOpen()) return { ready: true, via: "qr", free: true, number: conn.me, connection: conn.state, template: false };
+  if (!tw.enabled() || !waFrom()) return { ready: false, setup: true, via: "qr", connection: conn.state, error: conn.error, reason: conn.state === "connecting" ? "Connexion à WhatsApp en cours…" : "Connecte ton WhatsApp Business : scanne le QR code avec ton téléphone", hook };
+  return { ready: true, via: "twilio", from: waFrom(), hook, connection: conn.state, template: !!config.twilioWhatsappTemplate, templateText: await waTemplateText() };
 }
 const WA_ERR = { 63003: "Ce numéro n'est pas sur WhatsApp", 63016: "Hors fenêtre de 24 h : envoie d'abord ton modèle approuvé", 63024: "Numéro WhatsApp invalide", 63049: "Meta n'a pas livré ce message (limite de messages marketing atteinte pour ce contact)", 63018: "Limite d'envoi WhatsApp atteinte, réessaie plus tard", 63032: "Ce contact ne peut pas recevoir de messages WhatsApp d'entreprise" };
 
 async function sendWhatsapp(lead, body) {
+  if (wa.isOpen()) return wa.sendText(lead, body);
   const st = await waStatus();
   if (!st.ready) throw new Error(st.reason);
   const to = tw.normalizePhone(lead.phone);
@@ -264,6 +267,29 @@ function start() {
   setInterval(() => syncEmail().catch((e) => console.warn("Gmail :", e.message)), 2 * 60 * 1000);
 }
 
+/* ---------- Réception WhatsApp (Twilio ou QR) ---------- */
+async function ingestWhatsapp({ from, name, body, extId, media, outgoing, at, silent }) {
+  let leadId = await leadByPhone(from);
+  if (!leadId) {
+    if (outgoing) return; // message perso envoyé depuis ton téléphone à quelqu'un qui n'est pas un prospect
+    const r = await q(`INSERT INTO leads (list_id, name, phone, source, stage, stage_at) VALUES ($1,$2,$3,'whatsapp entrant','nouveau',now()) RETURNING id`, [await inboundList(), String(name || "").slice(0, 120) || from, from]);
+    leadId = r.rows[0].id;
+  }
+  const ins = await q(`INSERT INTO messages (lead_id, channel, direction, address, body, status, external_id, read_at, media_id, media_type, media_mime, media_name, media_secs, created_at)
+    VALUES ($1,'whatsapp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, now())) ON CONFLICT (external_id) DO NOTHING RETURNING id`,
+    [leadId, outgoing ? "out" : "in", from, body, outgoing ? "sent" : "received", extId, outgoing ? new Date() : null,
+     media ? media.id : null, media ? media.type : null, media ? media.mime : null, media ? media.name : null, media ? media.secs : null, at || null]);
+  if (!ins.rows.length || outgoing || silent) return;
+  await q(`UPDATE leads SET updated_at=now() WHERE id=$1`, [leadId]);
+  const lead = (await q(`SELECT * FROM leads WHERE id=$1`, [leadId])).rows[0];
+  if (lead) {
+    const label = { image: "📷 Photo", video: "🎥 Vidéo", voice: "🎤 Message vocal", audio: "🎵 Audio", document: "📄 Document", sticker: "Sticker" }[media && media.type] || "";
+    const preview = [label, body].filter(Boolean).join(" ") || "[Message]";
+    mailer.fire(() => mailer.replyReceived(lead, "whatsapp", preview));
+    require("./activity").log("reply", { leadId: lead.id, title: `${lead.company || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.name || "Un prospect"} t'a répondu par WhatsApp`, detail: preview.slice(0, 200) });
+  }
+}
+
 /* ---------- Webhooks Twilio SMS ---------- */
 const hooks = express.Router();
 hooks.use(express.urlencoded({ extended: false }));
@@ -293,19 +319,7 @@ hooks.post("/whatsapp", wrap(async (req, res) => {
   const media = Number(req.body.NumMedia || 0);
   if (media) body += (body ? "\n" : "") + `[${media} pièce${media > 1 ? "s" : ""} jointe${media > 1 ? "s" : ""} : à ouvrir dans WhatsApp]`;
   if (req.body.Latitude) body += (body ? "\n" : "") + `[Position partagée : https://maps.google.com/?q=${req.body.Latitude},${req.body.Longitude}]`;
-  let leadId = await leadByPhone(from);
-  if (!leadId) {
-    const r = await q(`INSERT INTO leads (list_id, name, phone, source, stage, stage_at) VALUES ($1,$2,$3,'whatsapp entrant','nouveau',now()) RETURNING id`, [await inboundList(), String(req.body.ProfileName || "").slice(0, 80) || "Nouveau contact", from]);
-    leadId = r.rows[0].id;
-  }
-  await q(`INSERT INTO messages (lead_id, channel, direction, address, body, status, external_id) VALUES ($1,'whatsapp','in',$2,$3,'received',$4) ON CONFLICT (external_id) DO NOTHING`,
-    [leadId, from, body || "[Message vide]", req.body.MessageSid || null]);
-  await q(`UPDATE leads SET updated_at=now() WHERE id=$1`, [leadId]);
-  const lead = (await q(`SELECT * FROM leads WHERE id=$1`, [leadId])).rows[0];
-  if (lead) {
-    mailer.fire(() => mailer.replyReceived(lead, "whatsapp", body));
-    require("./activity").log("reply", { leadId: lead.id, title: `${lead.company || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.name || "Un prospect"} t'a répondu par WhatsApp`, detail: body.slice(0, 140) });
-  }
+  await ingestWhatsapp({ from, name: String(req.body.ProfileName || ""), body: body || "[Message vide]", extId: req.body.MessageSid || null });
   res.send("<Response/>");
 }));
 hooks.post("/sms-status", wrap(async (req, res) => {
@@ -349,7 +363,7 @@ api.get("/conversations", wrap(async (req, res) => {
 api.get("/conversations/:leadId", wrap(async (req, res) => {
   const l = (await q(`SELECT l.*, li.name AS list_name FROM leads l LEFT JOIN lists li ON li.id=l.list_id WHERE l.id=$1`, [req.params.leadId])).rows[0];
   if (!l) return res.status(404).json({ error: "Prospect introuvable" });
-  const m = await q(`SELECT id, channel, direction, address, subject, body, status, error, created_at, read_at FROM messages WHERE lead_id=$1 ORDER BY created_at ASC LIMIT 500`, [l.id]);
+  const m = await q(`SELECT id, channel, direction, address, subject, body, status, error, created_at, read_at, media_id, media_type, media_mime, media_name, media_secs FROM messages WHERE lead_id=$1 ORDER BY created_at ASC LIMIT 500`, [l.id]);
   if (req.query.markRead !== "0") await q(`UPDATE messages SET read_at=now() WHERE lead_id=$1 AND direction='in' AND read_at IS NULL`, [l.id]);
   res.json({ lead: l, messages: m.rows });
 }));
@@ -380,4 +394,4 @@ api.post("/inbox/sync", wrap(async (req, res) => {
   try { res.json(await syncEmail()); } catch (e) { res.status(502).json({ error: e.message }); }
 }));
 
-module.exports = { api, hooks, start, sendSms, sendWhatsapp, sendEmail, emailStatus, ensureSms, waStatus };
+module.exports = { api, hooks, ingestWhatsapp, start, sendSms, sendWhatsapp, sendEmail, emailStatus, ensureSms, waStatus };

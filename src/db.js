@@ -130,6 +130,11 @@ async function migrate() {
       viewed_at         TIMESTAMPTZ,
       created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id INTEGER;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_type TEXT;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_mime TEXT;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_name TEXT;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_secs INTEGER;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS recurring TEXT;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_id TEXT;
     ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sub_status TEXT;
