@@ -285,7 +285,6 @@ async function ingestWhatsapp({ from, name, body, extId, media, outgoing, at, si
   if (lead) {
     const label = { image: "📷 Photo", video: "🎥 Vidéo", voice: "🎤 Message vocal", audio: "🎵 Audio", document: "📄 Document", sticker: "Sticker" }[media && media.type] || "";
     const preview = [label, body].filter(Boolean).join(" ") || "[Message]";
-    mailer.fire(() => mailer.replyReceived(lead, "whatsapp", preview));
     require("./activity").log("reply", { leadId: lead.id, title: `${lead.company || [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.name || "Un prospect"} t'a répondu par WhatsApp`, detail: preview.slice(0, 200) });
   }
 }
