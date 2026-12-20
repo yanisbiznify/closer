@@ -35,7 +35,7 @@ function waMsgHtml(m) {
   const time = new Date(m.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   const media = waMediaHtml(m);
   const only = media && !m.body && (m.media_type === "image" || m.media_type === "video") ? " only-media" : "";
-  return `<div class="cv-msg ${m.direction} whatsapp"><div class="cv-bub wa-bub${only}">${media}${m.body ? `<div class="wa-text">${esc(m.body).replace(/\n/g, "<br>")}</div>` : ""}<span class="wa-meta"><time title="${esc(cvFull(m.created_at))}">${time}</time>${waTicks(m)}</span></div></div>`;
+  return `<div class="cv-msg ${m.direction} whatsapp"><div class="cv-bub wa-bub${only}">${m.by_agent ? `<span class="wa-bot" title="Message écrit par l'agent IA">🤖 Agent IA</span>` : ""}${media}${m.body ? `<div class="wa-text">${esc(m.body).replace(/\n/g, "<br>")}</div>` : ""}<span class="wa-meta"><time title="${esc(cvFull(m.created_at))}">${time}</time>${waTicks(m)}</span></div></div>`;
 }
 
 /* ---------- Après affichage : lecteurs vocaux, photos plein écran ---------- */

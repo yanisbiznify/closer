@@ -31,6 +31,7 @@
       <button data-v="pipeline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>Pipeline</button>
       <button data-v="prospect"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>Prospection</button>
       <button data-v="conversations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>Conversations<span class="count" id="nav-unread"></span></button>
+      <button data-v="agent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4M9 13.5h.01M15 13.5h.01M9.5 16.5h5"/><circle cx="12" cy="3.5" r="1"/></svg>Agent IA<span class="count" id="nav-agent"></span></button>
       <button data-v="meetings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/><circle cx="12" cy="10.5" r="2.5"/></svg>Réunions<span class="count" id="nav-meetings"></span></button>
       <button data-v="videos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2.5"/><path d="m22 8-6 4 6 4z"/></svg>Vidéos<span class="count" id="nav-videos"></span></button>
       <button data-v="automations"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Automatisations<span class="count" id="nav-tasks"></span></button>
@@ -135,6 +136,15 @@
         </div>
         <div id="ob-sections" class="ob-sections"></div>
         <div id="ob-past"></div>
+      </section>
+
+      <!-- AGENT IA -->
+      <section class="view" id="v-agent">
+        <div class="head">
+          <div><h1>Agent IA</h1><p>Il prospecte tes leads sur WhatsApp, répond seul, réserve l'appel et te passe la main quand c'est chaud.</p></div>
+          <div class="actions"><button class="btn" id="ag-add">Ajouter des prospects</button><button class="btn" id="ag-conf">Réglages</button><button class="btn primary" id="ag-toggle">Activer l'agent</button></div>
+        </div>
+        <div id="ag-body"></div>
       </section>
 
       <section class="view" id="v-prospect">
@@ -590,8 +600,9 @@
 <script src="/meetings.js?v=2"></script>
 <script src="/revenue.js?v=1"></script>
 <script src="/goals.js?v=2"></script>
-<script src="/wa-chat.js?v=3"></script>
+<script src="/wa-chat.js?v=4"></script>
 <script src="/inbox.js?v=6"></script>
+<script src="/agent.js?v=1"></script>
 <script src="/automations.js?v=2"></script>
 <script src="/booking-admin.js?v=1"></script>
 <script src="/notifications.js?v=1"></script>

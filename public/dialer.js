@@ -29,6 +29,7 @@ function onView(v) {
   if (v === "revenue") loadRevenue();
   if (v === "goals") loadGoals();
   if (typeof cvOnView === "function") cvOnView(v);
+  if (typeof agOnView === "function") agOnView(v);
   if (v === "automations") loadAutomations();
   if (v === "sites" && typeof loadSites === "function") loadSites();
   if (v === "videos" && typeof loadVideos === "function") loadVideos();

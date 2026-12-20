@@ -526,4 +526,4 @@ function publicRoutes() {
   return r;
 }
 
-module.exports = { api, publicRoutes, slotsFor, cleanCalendar, DEFAULT_HOURS, stopRunsFor, BOOKING_BRANDS };
+module.exports = { api, publicRoutes, slotsFor, book, cleanCalendar, DEFAULT_HOURS, stopRunsFor, BOOKING_BRANDS };

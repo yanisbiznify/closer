@@ -242,19 +242,19 @@ async function target(lead) {
   if (ex && ex[0] && ex[0].exists === false) throw new Error("Ce numéro n'est pas sur WhatsApp");
   return { jid: (ex && ex[0] && ex[0].jid) || jid, phone: "+" + digits(jid.split("@")[0]) };
 }
-async function saveOut(lead, address, body, id, media) {
-  const r = await q(`INSERT INTO messages (lead_id, channel, direction, address, body, status, external_id, read_at, media_id, media_type, media_mime, media_name, media_secs)
-    VALUES ($1,'whatsapp','out',$2,$3,'sent',$4,now(),$5,$6,$7,$8,$9) ON CONFLICT (external_id) DO NOTHING RETURNING *`,
-    [lead.id, address, body, id, media ? media.id : null, media ? media.type : null, media ? media.mime : null, media ? media.name : null, media ? media.secs : null]);
+async function saveOut(lead, address, body, id, media, byAgent) {
+  const r = await q(`INSERT INTO messages (lead_id, channel, direction, address, body, status, external_id, read_at, media_id, media_type, media_mime, media_name, media_secs, by_agent)
+    VALUES ($1,'whatsapp','out',$2,$3,'sent',$4,now(),$5,$6,$7,$8,$9,$10) ON CONFLICT (external_id) DO NOTHING RETURNING *`,
+    [lead.id, address, body, id, media ? media.id : null, media ? media.type : null, media ? media.mime : null, media ? media.name : null, media ? media.secs : null, !!byAgent]);
   return r.rows[0];
 }
 
-async function sendText(lead, text) {
+async function sendText(lead, text, opts = {}) {
   return queued(async () => {
     const t = await target(lead);
     const id = B.generateMessageID(); sentIds.add(id); setTimeout(() => sentIds.delete(id), 120000);
     await sock.sendMessage(t.jid, { text }, { messageId: id });
-    return saveOut(lead, t.phone, text, id, null);
+    return saveOut(lead, t.phone, text, id, null, opts.byAgent);
   });
 }
 
@@ -359,6 +359,7 @@ api.post("/conversations/:leadId/send-media", express.raw({ type: () => true, li
       caption: dec(req.headers["x-caption"]).slice(0, 1000), secs: Math.round(Number(req.headers["x-secs"]) || 0) || null,
     });
     await q(`UPDATE leads SET updated_at=now() WHERE id=$1`, [lead.id]);
+    require("./agent").humanTook(lead.id);
     res.json({ message: msg });
   } catch (e) { res.status(502).json({ error: e.message }); }
 }));

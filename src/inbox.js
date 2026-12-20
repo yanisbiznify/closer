@@ -279,9 +279,11 @@ async function ingestWhatsapp({ from, name, body, extId, media, outgoing, at, si
     VALUES ($1,'whatsapp',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, now())) ON CONFLICT (external_id) DO NOTHING RETURNING id`,
     [leadId, outgoing ? "out" : "in", from, body, outgoing ? "sent" : "received", extId, outgoing ? new Date() : null,
      media ? media.id : null, media ? media.type : null, media ? media.mime : null, media ? media.name : null, media ? media.secs : null, at || null]);
+  if (ins.rows.length && outgoing && !silent) require("./agent").humanTook(leadId);
   if (!ins.rows.length || outgoing || silent) return;
   await q(`UPDATE leads SET updated_at=now() WHERE id=$1`, [leadId]);
   const lead = (await q(`SELECT * FROM leads WHERE id=$1`, [leadId])).rows[0];
+  if (lead && (await require("./agent").onInbound(lead, body))) return; // l'agent IA s'en occupe : pas de notification à chaque message
   if (lead) {
     const label = { image: "📷 Photo", video: "🎥 Vidéo", voice: "🎤 Message vocal", audio: "🎵 Audio", document: "📄 Document", sticker: "Sticker" }[media && media.type] || "";
     const preview = [label, body].filter(Boolean).join(" ") || "[Message]";
@@ -381,6 +383,7 @@ api.post("/conversations/:leadId/send", wrap(async (req, res) => {
     } else if (channel === "whatsapp") {
       if (body.length > 4000) return res.status(400).json({ error: "Message trop long (4 000 caractères max)" });
       msg = await sendWhatsapp(l, body);
+      require("./agent").humanTook(l.id);
     } else if (channel === "email") {
       msg = await sendEmail(l, String(req.body.subject || "").trim().slice(0, 200), body.slice(0, 20000));
     } else return res.status(400).json({ error: "Canal inconnu" });

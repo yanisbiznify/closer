@@ -130,6 +130,13 @@ async function migrate() {
       viewed_at         TIMESTAMPTZ,
       created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS by_agent BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS agent_state TEXT;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS agent_next_at TIMESTAMPTZ;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS agent_turns INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS agent_note TEXT;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS agent_started_at TIMESTAMPTZ;
+    CREATE INDEX IF NOT EXISTS leads_agent_idx ON leads (agent_state) WHERE agent_state IS NOT NULL;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id INTEGER;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_type TEXT;
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_mime TEXT;
