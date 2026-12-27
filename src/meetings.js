@@ -47,7 +47,7 @@ async function audioOf(id) {
   return Buffer.concat(r.rows.map((x) => x.data));
 }
 
-async function claudeJson(system, user, maxTokens = 5000) {
+async function claudeCall(system, user, maxTokens) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": config.anthropicApiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
@@ -56,9 +56,22 @@ async function claudeJson(system, user, maxTokens = 5000) {
   if (!res.ok) throw new Error(`Claude ${res.status} : ${(await res.text().catch(() => "")).slice(0, 300)}`);
   const j = await res.json();
   const t = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("").replace(/```json|```/g, "");
+  return { t, cut: j.stop_reason === "max_tokens" };
+}
+
+function parseJson(t) {
   const s = t.indexOf("{"), e = t.lastIndexOf("}");
   if (s < 0 || e < 0) throw new Error("Compte rendu illisible");
   return JSON.parse(t.slice(s, e + 1));
+}
+
+// Réunions longues : réponse large (12 000 tokens) ; si le JSON est coupé ou invalide, 2e essai plus concis.
+async function claudeJson(system, user, maxTokens = 12000) {
+  let r = await claudeCall(system, user, maxTokens);
+  try { if (!r.cut) return parseJson(r.t); } catch {}
+  r = await claudeCall(system, user + "\n\nIMPORTANT : sois plus concis (listes de 8 éléments maximum, resume de 6 phrases, 10 moments maximum, email_suivi court) et vérifie que le JSON est complet et valide : guillemets doubles internes échappés, aucun texte hors du JSON.", maxTokens);
+  try { return parseJson(r.t); }
+  catch { throw new Error("Le compte rendu de l'IA est incomplet. Clique sur Réessayer."); }
 }
 
 const SYSTEM = `Tu es l'assistant de réunion de Biznify. Tu rédiges des comptes rendus de visioconférences commerciales et de suivi client : clairs, factuels, actionnables. Tu tutoies l'utilisateur. Tu réponds en français, uniquement avec du JSON valide. Tu n'inventes rien : si une information n'est pas dans la transcription, tu laisses le champ vide.`;
