@@ -12,6 +12,16 @@ const moneyShort = (c) => (c % 100 === 0 ? new Intl.NumberFormat("fr-FR", { maxi
 const day = (d) => (d ? new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" }) : "");
 const when = (d) => (d ? new Date(d).toLocaleString("fr-FR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }) : "");
 const lines = (v) => (Array.isArray(v) ? v : String(v || "").split("\n")).map((x) => String(x).trim()).filter(Boolean);
+// Acompte d'une option de paiement : « 100 % », « 33,33 % » (du total) ou « 299 € ». Renvoie des centimes.
+function depositCents(spec, totalCents) {
+  const t = String(spec || "").replace(/\s|\u00a0|\u202f/g, "").replace(",", ".");
+  const n = parseFloat(t.replace(/[^0-9.]/g, ""));
+  if (!isFinite(n) || n <= 0) return 0;
+  const c = /%/.test(t) ? Math.round((totalCents * Math.min(100, n)) / 100) : Math.round(n * 100);
+  return Math.max(0, Math.min(totalCents || c, c));
+}
+const payBlockOf = (qt) => (Array.isArray(qt.blocks) ? qt.blocks : []).find((x) => x && x.type === "payment" && (x.data && x.data.items || []).some((i) => i && i.title)) || null;
+const payItems = (bl) => ((bl && bl.data && bl.data.items) || []).filter((x) => x && x.title).slice(0, 4);
 
 /* ---------- Tampon rond automatique (comme un tampon encreur) ---------- */
 function stampSvg(b, color = "#2346B8") {
@@ -61,6 +71,20 @@ function block(bl, ctx) {
         <tbody>${body.map((r) => `<tr>${head.map((_, i) => `<td${i === 0 ? ' class="b"' : i >= head.length - 2 ? ' class="r b"' : ""}>${rich(r[i] || "")}</td>`).join("")}</tr>`).join("")}</tbody></table>
         ${d.note ? `<p class="q-note">${rich(d.note)}</p>` : ""}</section>`;
     }
+    case "payment": {
+      const it = payItems(bl);
+      if (!it.length) return "";
+      const ch = ctx.choice;
+      return `<section class="q-sec q-pay" id="q-pay">${d.title ? `<h3 class="q-h">${esc(d.title)}</h3>` : ""}${d.intro ? `<p class="q-p">${rich(d.intro)}</p>` : ""}
+        <div class="q-opts q-n${it.length}" role="radiogroup" aria-label="${esc(d.title || "Option de paiement")}">${it.map((x, i) => {
+          const dep = depositCents(x.deposit, ctx.total), on = ch === i;
+          return `<label class="q-opt${on ? " on" : ""}${ch != null && !on ? " off" : ""}"><input type="radio" name="q-pay" value="${i}" data-dep="${dep}" data-label="${esc(x.title)}"${on ? " checked" : ""}${ctx.interactive ? "" : " disabled"}>
+            <span class="q-opt-h"><span class="q-radio" aria-hidden="true"></span><b>${esc(x.title)}</b>${on && ch != null && !ctx.interactive ? `<em>Option choisie</em>` : ""}</span>
+            ${lines(x.bullets).length ? `<ul>${lines(x.bullets).map((l) => `<li>${rich(l)}</li>`).join("")}</ul>` : ""}
+            <span class="q-opt-dep">Acompte à la signature : <b>${dep ? money(dep) : "rien"}</b></span></label>`;
+        }).join("")}</div>
+        ${ctx.interactive ? `<p class="q-note">Cliquez sur l'option qui vous convient : l'acompte à la signature se met à jour.</p>` : ""}</section>`;
+    }
     case "pagebreak": return ctx.pdf ? `<div class="q-break"></div>` : "";
     default: return "";
   }
@@ -73,7 +97,9 @@ function render(qt, b, opt = {}) {
   const accent = /^#[0-9a-fA-F]{6}$/.test(b.accent || "") ? b.accent : "#1877F2";
   const c = qt.client || {};
   const blocks = Array.isArray(qt.blocks) ? qt.blocks : [];
-  const ctx = { pdf: !!opt.pdf };
+  const payBl = payBlockOf(qt);
+  const choice = qt.payment_choice && Number.isInteger(qt.payment_choice.index) ? qt.payment_choice : null;
+  const ctx = { pdf: !!opt.pdf, interactive: !!opt.interactive && !opt.pdf, total: qt.total_cents, choice: choice ? choice.index : null };
   const short = String(b.company || "").split(/\s+/)[0] || b.company;
   const vatRate = Number(qt.vat_rate) || 0;
   const items = (qt.items || []).map((it) => {
@@ -88,7 +114,8 @@ function render(qt, b, opt = {}) {
     ...(qt.total_rows || []).filter((r) => r && r.label).map((r) => [esc(r.label), esc(r.value)]),
     vatRate ? ["Total HT", money(qt.subtotal_cents)] : null,
     ["TVA", vatRate ? `${String(vatRate).replace(".", ",")} % · ${money(qt.vat_cents)}` : "non applicable"],
-    qt.deposit_pct ? [`Acompte à la signature (${qt.deposit_pct} %)`, money(depositCents)] : null,
+    payBl ? ["Acompte à la signature", choice ? money(choice.deposit_cents) : `<span id="q-dep">Selon l'option choisie</span>`]
+      : qt.deposit_pct ? [`Acompte à la signature (${qt.deposit_pct} %)`, money(depositCents)] : null,
   ].filter(Boolean);
   const signed = qt.status === "signe";
   const st = signed ? ["Signé", "ok"] : qt.status === "refuse" ? ["Refusé", "off"] : qt.status === "annule" ? ["Annulé", "off"] : opt.expired ? ["Expiré", "late"] : null;
@@ -203,13 +230,26 @@ function render(qt, b, opt = {}) {
 .q-stamp .stamp-svg,.q-stamp .stamp-img{width:100%;height:100%;object-fit:contain;display:block}
 .q-proof{margin-top:14px;font-size:11px;color:var(--mut);word-break:break-all}
 .q-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);margin:0 52px;padding:16px 0 24px;font-size:11.5px;color:var(--mut)}
+.q-opts{display:grid;gap:14px}.q-opts.q-n2{grid-template-columns:1fr 1fr}.q-opts.q-n3{grid-template-columns:repeat(3,1fr)}.q-opts.q-n4{grid-template-columns:repeat(2,1fr)}
+.q-opt{position:relative;display:flex;flex-direction:column;gap:8px;border:2px solid var(--line);border-radius:14px;padding:18px 18px 16px;background:#fff;cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s}
+.q-opt input{position:absolute;opacity:0;pointer-events:none}
+.q-opt:hover{border-color:color-mix(in srgb,var(--a) 45%,var(--line))}
+.q-opt:has(input:focus-visible){outline:3px solid color-mix(in srgb,var(--a) 45%,transparent);outline-offset:2px}
+.q-opt.on,.q-opt:has(input:checked){border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 18%,transparent);background:color-mix(in srgb,var(--a) 4%,#fff)}
+.q-opt.off{opacity:.55}
+.q-opt-h{display:flex;align-items:center;gap:10px}.q-opt-h b{font-size:15px}.q-opt-h em{margin-left:auto;font-style:normal;font-size:11px;font-weight:700;color:#11643C;background:#DDF5E7;padding:3px 8px;border-radius:999px}
+.q-radio{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid #B7BECC;background:#fff}
+.q-opt.on .q-radio,.q-opt:has(input:checked) .q-radio{border-color:var(--a);background:radial-gradient(circle,var(--a) 0 45%,#fff 50%)}
+.q-opt ul{margin:0;padding-left:18px}.q-opt li{margin:2px 0;color:#2B3445;font-size:13.5px}
+.q-opt-dep{margin-top:auto;padding-top:10px;border-top:1px dashed var(--line);font-size:13px;color:var(--mut)}.q-opt-dep b{color:var(--ink)}
+.q-opt input:disabled{cursor:default}
 .q-break{break-after:page;height:0}
 .q-sec,.q-hero,.q-hl,.q-guar,.q-call,.q-cards,.q-sigs,.q-totals,.q-steps,.q-card{break-inside:avoid}
 .q-tbl tr{break-inside:avoid}
 .is-pdf{border-radius:0;box-shadow:none}
 @media (max-width:720px){
   .q-band{flex-direction:column;align-items:flex-start;padding:28px 22px}.q-meta{text-align:left}.q-name{font-size:24px}
-  .q-body{padding:22px}.q-parties,.q-hero,.q-sigs,.q-cards.q-n2,.q-cards.q-n3{grid-template-columns:1fr}
+  .q-body{padding:22px}.q-parties,.q-hero,.q-sigs,.q-cards.q-n2,.q-cards.q-n3,.q-opts.q-n2,.q-opts.q-n3,.q-opts.q-n4{grid-template-columns:1fr}
   .q-hero{padding:24px}.q-hero h2{font-size:23px}.q-big{font-size:40px}
   .q-hl.q-n4,.q-hl.q-n3,.q-steps.q-n3,.q-steps.q-n4{grid-template-columns:1fr 1fr}
   .q-lines thead th:nth-child(2),.q-lines .q-ben{display:none}.q-lines .q-it{width:auto}
@@ -219,4 +259,4 @@ function render(qt, b, opt = {}) {
   return { html, css };
 }
 
-module.exports = { render, stampSvg };
+module.exports = { render, stampSvg, depositCents, payBlockOf, payItems };

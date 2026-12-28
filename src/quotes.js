@@ -12,7 +12,7 @@ const htmlPdf = require("./html-pdf");
 const config = require("./config");
 
 /* ---------- Blocs de présentation (offre, points forts, étapes, garantie, encadrés, tableaux) ---------- */
-const TYPES = ["hero", "highlights", "steps", "guarantee", "callout", "cards", "text", "table", "pagebreak"];
+const TYPES = ["hero", "highlights", "steps", "guarantee", "callout", "cards", "text", "table", "payment", "pagebreak"];
 const S = (v, n) => String(v ?? "").slice(0, n);
 function cleanBlocks(list) {
   if (!Array.isArray(list)) return [];
@@ -29,6 +29,7 @@ function cleanBlocks(list) {
       cards: () => ({ items: items(d.items, (i) => ({ title: S(i.title, 100), bullets: lines(i.bullets) })) }),
       text: () => ({ title: S(d.title, 120), text: S(d.text, 3000) }),
       table: () => ({ title: S(d.title, 120), intro: S(d.intro, 1500), rows: lines(d.rows), note: S(d.note, 1500) }),
+      payment: () => ({ title: S(d.title, 120), intro: S(d.intro, 600), items: items(d.items, (i) => ({ title: S(i.title, 100), deposit: S(i.deposit, 30), bullets: lines(i.bullets) })).filter((i) => i.title.trim()).slice(0, 4) }),
       pagebreak: () => ({}),
     }[x.type]();
     return { type: x.type, data, ...(x.place === "before" || x.place === "after" ? { place: x.place } : {}) };
@@ -78,6 +79,7 @@ async function migrate() {
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice_cents INTEGER;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS auto_invoice_sent_at TIMESTAMPTZ;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS payment_choice JSONB;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS items_title TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS total_label TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS totals_note TEXT;
@@ -95,6 +97,7 @@ const who = (qt) => (qt.client && (qt.client.company || qt.client.name)) || "un 
 // Ce qui est signé : le contenu exact du devis
 function fingerprint(qt) {
   const doc = { number: qt.number, title: qt.title, client: qt.client, items: qt.items, vat_rate: Number(qt.vat_rate), subtotal: qt.subtotal_cents, vat: qt.vat_cents, total: qt.total_cents, deposit_pct: qt.deposit_pct, issue_date: String(qt.issue_date && new Date(qt.issue_date).toISOString().slice(0, 10)), valid_until: qt.valid_until ? new Date(qt.valid_until).toISOString().slice(0, 10) : null, notes: qt.notes || "" };
+  if (qt.payment_choice) doc.payment = qt.payment_choice; // option de paiement choisie par le client
   return crypto.createHash("sha256").update(JSON.stringify(doc)).digest("hex");
 }
 
@@ -147,6 +150,12 @@ async function createInvoice(qt, { kind }) {
       title = `${qt.title || "Devis"} · devis ${qt.number}`;
       notes = `Facture émise automatiquement à la signature du devis ${qt.number}.`;
     }
+  } else if (kind === "deposit" && qt.payment_choice) {
+    // Option de paiement choisie par le client sur le devis (ex. 1 fois, 2 fois, 3 fois)
+    const ch = qt.payment_choice, full = ch.deposit_cents >= qt.total_cents;
+    items = [{ label: `${full ? "Règlement" : "Acompte"} à la signature du devis ${qt.number} (${ch.title})`, qty: 1, unit_cents: Math.round(ch.deposit_cents / (1 + Number(qt.vat_rate) / 100)) }];
+    title = `${full ? "Règlement" : "Acompte"} · devis ${qt.number}`;
+    notes = `Option de paiement choisie à la signature : ${ch.title}.`;
   } else if (kind === "deposit") {
     const pct = qt.deposit_pct;
     items = [{ label: `Acompte de ${pct} % sur le devis ${qt.number}${qt.title ? ` (${qt.title})` : ""}`, qty: 1, unit_cents: Math.round((qt.subtotal_cents * pct) / 100) }];
@@ -265,10 +274,11 @@ Réponds UNIQUEMENT avec un objet JSON valide, sans texte autour, de la forme :
   {"type":"callout","data":{"title":"Non inclus : ...","lead":"phrase en gras","bullets":"puce 1\\npuce 2"}},
   {"type":"table","data":{"title":"...","intro":"...","rows":"Colonne A | Colonne B | Colonne C\\nvaleur | valeur | valeur","note":"..."}},
   {"type":"cards","data":{"items":[{"title":"...","bullets":"puce\\npuce"},{"title":"...","bullets":"puce"}]}},
-  {"type":"text","data":{"title":"...","text":"..."}}
+  {"type":"text","data":{"title":"...","text":"..."}},
+  {"type":"payment","data":{"title":"Choisissez votre paiement","intro":"...","items":[{"title":"Option 1 · En 1 fois","deposit":"100 %","bullets":"897 € à la signature"},{"title":"Option 2 · En 2 fois sans frais","deposit":"50 %","bullets":"..."}]}}
  ]
 }
-Règles : les montants "unit" sont en euros HT (nombre). Une prestation incluse ou offerte a "unit":0 et "tag":"Inclus" ou "Offert". N'invente aucun prix absent du brief : si le brief ne donne pas de prix, mets 0 et "tag":"À définir". Utilise seulement les blocs utiles au brief (souvent hero, highlights, steps ou guarantee, puis callout ou cards). Pas de bloc table sans données réelles.`;
+Règles : les montants "unit" sont en euros HT (nombre). Une prestation incluse ou offerte a "unit":0 et "tag":"Inclus" ou "Offert". N'invente aucun prix absent du brief : si le brief ne donne pas de prix, mets 0 et "tag":"À définir". Utilise seulement les blocs utiles au brief (souvent hero, highlights, steps ou guarantee, puis callout ou cards). Pas de bloc table sans données réelles. Bloc payment seulement si le brief propose plusieurs façons de payer : une option par façon de payer, "deposit" = ce qui est réglé à la signature, en % du total ("50 %") ou en euros ("299 €").`;
 api.post("/quotes/ai", wrap(async (req, res) => {
   if (!config.anthropicApiKey) return res.status(400).json({ error: "Rédaction IA indisponible : ANTHROPIC_API_KEY manquant" });
   const b = req.body || {};
@@ -312,7 +322,8 @@ function page(qt, b, extra = {}) {
   const depositCents = Math.round((qt.subtotal_cents * qt.deposit_pct) / 100 * (1 + Number(qt.vat_rate) / 100));
   const autoCents = qt.auto_invoice === "total" ? qt.total_cents : qt.auto_invoice_cents || 0;
   const pdf = `/devis/${esc(qt.token)}/pdf`;
-  const doc = quoteDoc.render(qt, b, { expired: isExpired, signatureUrl: signed ? `/devis/${esc(qt.token)}/signature.png` : null });
+  const doc = quoteDoc.render(qt, b, { expired: isExpired, interactive: canSign, signatureUrl: signed ? `/devis/${esc(qt.token)}/signature.png` : null });
+  const hasPay = !!quoteDoc.payBlockOf(qt);
   const signForm = canSign ? `
   <section class="signer" id="signer" aria-labelledby="sg-h">
     <h2 id="sg-h">Signer le devis</h2>
@@ -323,7 +334,7 @@ function page(qt, b, extra = {}) {
         <label>Email (pour recevoir votre exemplaire)<input id="sg-email" name="email" type="email" autocomplete="email" value="${esc(c.email || "")}"></label>
       </div>
       <div class="padwrap"><canvas id="sg-pad" aria-label="Zone de signature : signez avec le doigt ou la souris" role="img"></canvas><span class="padhint" id="sg-hint">Signez ici</span><button type="button" class="clr" id="sg-clear">Effacer</button></div>
-      <label class="chk"><input type="checkbox" id="sg-ok" required> <span>Bon pour accord : j'accepte le devis n° ${esc(qt.number)} d'un montant de <b>${money(qt.total_cents)}</b>${qt.auto_invoice ? `, avec une facture de ${money(autoCents)} émise à la signature` : qt.deposit_pct ? `, avec un acompte de ${qt.deposit_pct} % (${money(depositCents)}) à la signature` : ""}, ainsi que ses conditions.</span></label>
+      <label class="chk"><input type="checkbox" id="sg-ok" required> <span>Bon pour accord : j'accepte le devis n° ${esc(qt.number)} d'un montant de <b>${money(qt.total_cents)}</b>${qt.auto_invoice ? `, avec une facture de ${money(autoCents)} émise à la signature` : hasPay ? `<span id="sg-dep">, avec l'option de paiement que je choisis plus haut</span>` : qt.deposit_pct ? `, avec un acompte de ${qt.deposit_pct} % (${money(depositCents)}) à la signature` : ""}, ainsi que ses conditions.</span></label>
       <p class="err" id="sg-err" role="alert"></p>
       <button class="go" type="submit" id="sg-go">Signer le devis</button>
       <p class="tiny">En signant, la date, l'heure, votre adresse IP et une empreinte unique du devis sont enregistrées pour garantir son authenticité.</p>
@@ -397,13 +408,23 @@ ${canSign ? `<script>
   function trimmed(){var w=cv.width,h=cv.height,d=ctx.getImageData(0,0,w,h).data,x0=w,y0=h,x1=0,y1=0;for(var y=0;y<h;y+=2)for(var x=0;x<w;x+=2){if(d[(y*w+x)*4+3]>10){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}}
     if(x1<=x0)return cv.toDataURL("image/png");var m=12;x0=Math.max(0,x0-m);y0=Math.max(0,y0-m);x1=Math.min(w,x1+m);y1=Math.min(h,y1+m);var o=document.createElement("canvas");o.width=x1-x0;o.height=y1-y0;o.getContext("2d").drawImage(cv,x0,y0,o.width,o.height,0,0,o.width,o.height);return o.toDataURL("image/png")}
   var f=document.getElementById("sg-form"),err=document.getElementById("sg-err"),go=document.getElementById("sg-go");
+  var opts=document.querySelectorAll('input[name="q-pay"]'),dep=document.getElementById("q-dep"),sgd=document.getElementById("sg-dep");
+  function eur(c){return(c/100).toLocaleString("fr-FR",{style:"currency",currency:"EUR"}).replace(/\u202f/g,"\u00a0")}
+  function pick(){var x=document.querySelector('input[name="q-pay"]:checked');if(!x)return null;var c=Number(x.getAttribute("data-dep"))||0,l=x.getAttribute("data-label");
+    opts.forEach(function(o){o.closest(".q-opt").classList.toggle("on",o.checked)});
+    if(dep)dep.textContent=c?eur(c):"Aucun";
+    if(sgd)sgd.textContent=", avec l\u2019option \u00ab "+l+" \u00bb"+(c?" : "+eur(c)+" \u00e0 r\u00e9gler \u00e0 la signature":"");
+    return Number(x.value)}
+  opts.forEach(function(o){o.addEventListener("change",function(){pick();err.textContent=""})});
   f.addEventListener("submit",async function(e){e.preventDefault();err.textContent="";
     var name=document.getElementById("sg-name").value.trim();
     if(name.length<3){err.textContent="Indiquez votre nom et prénom.";document.getElementById("sg-name").focus();return}
     if(!has){err.textContent="Signez dans le cadre avec le doigt ou la souris.";return}
+    var choice=opts.length?pick():null;
+    if(opts.length&&choice===null){err.textContent="Choisissez votre option de paiement dans le devis (cliquez sur l\u2019une des options).";document.getElementById("q-pay").scrollIntoView({behavior:"smooth",block:"center"});return}
     if(!document.getElementById("sg-ok").checked){err.textContent="Cochez « Bon pour accord » pour valider.";return}
     go.disabled=true;go.textContent="Signature en cours…";
-    try{var r=await fetch(location.pathname+"/signer",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:name,email:document.getElementById("sg-email").value.trim(),signature:trimmed(),accept:true})});
+    try{var r=await fetch(location.pathname+"/signer",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:name,email:document.getElementById("sg-email").value.trim(),signature:trimmed(),accept:true,payment:choice})});
       var j=await r.json().catch(function(){return{}});if(!r.ok)throw new Error(j.error||"Signature impossible");
       location.replace(j.next||location.pathname+"?signe=1");
     }catch(x){err.textContent=x.message;go.disabled=false;go.textContent="Signer le devis"}
@@ -468,13 +489,20 @@ function publicRoutes(isOwner) {
     if (b.accept !== true) return res.status(400).json({ error: "Cochez « Bon pour accord »" });
     const sig = String(b.signature || "");
     if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(sig) || sig.length < 800 || sig.length > 900000) return res.status(400).json({ error: "Signature manquante" });
-    const hash = fingerprint(qt);
-    const up = await q(`UPDATE quotes SET status='signe', signed_at=now(), signer_name=$2, signer_email=NULLIF($3,''), signer_ip=$4, signer_ua=$5, signature=$6, doc_hash=$7
-      WHERE id=$1 AND status='envoye' RETURNING *`, [qt.id, name, email, ip, String(req.headers["user-agent"] || "").slice(0, 300), sig, hash]);
+    let choice = null;
+    const payBl = quoteDoc.payBlockOf(qt);
+    if (payBl) {
+      const opts = quoteDoc.payItems(payBl), i = Number(b.payment);
+      if (!Number.isInteger(i) || !opts[i]) return res.status(400).json({ error: "Choisissez votre option de paiement dans le devis" });
+      choice = { index: i, title: opts[i].title, deposit_cents: quoteDoc.depositCents(opts[i].deposit, qt.total_cents) };
+    }
+    const hash = fingerprint({ ...qt, payment_choice: choice });
+    const up = await q(`UPDATE quotes SET status='signe', signed_at=now(), signer_name=$2, signer_email=NULLIF($3,''), signer_ip=$4, signer_ua=$5, signature=$6, doc_hash=$7, payment_choice=$8
+      WHERE id=$1 AND status='envoye' RETURNING *`, [qt.id, name, email, ip, String(req.headers["user-agent"] || "").slice(0, 300), sig, hash, choice ? JSON.stringify(choice) : null]);
     const s = up.rows[0];
     if (!s) return res.status(409).json({ error: "Ce devis vient d'être modifié, rechargez la page" });
     if (email && !(s.client && s.client.email)) await q(`UPDATE quotes SET client = client || jsonb_build_object('email', $2::text) WHERE id=$1`, [s.id, email]).catch(() => {});
-    await activity.log("quote_signed", { leadId: s.lead_id, title: `${who(s)} a signé le devis ${s.number}`, detail: s.title, amountCents: s.total_cents, ref: `quote-signed:${s.id}` });
+    await activity.log("quote_signed", { leadId: s.lead_id, title: `${who(s)} a signé le devis ${s.number}`, detail: [s.title, s.payment_choice && `Paiement choisi : ${s.payment_choice.title}`].filter(Boolean).join(" · "), amountCents: s.total_cents, ref: `quote-signed:${s.id}` });
     if (s.lead_id) {
       await q(`UPDATE leads SET stage='gagne', stage_at=CASE WHEN stage IS DISTINCT FROM 'gagne' THEN now() ELSE stage_at END,
         value=CASE WHEN COALESCE(value,0)=0 THEN $2 ELSE value END, updated_at=now() WHERE id=$1`, [s.lead_id, Math.round(s.total_cents / 100)]).catch(() => {});
@@ -484,7 +512,7 @@ function publicRoutes(isOwner) {
     if (s.auto_invoice) {
       try { autoInv = await createInvoice(s, { kind: "auto" }); depositUrl = billing.invoiceUrl(autoInv); }
       catch (e) { console.warn("Facture auto devis :", e.message); }
-    } else if (s.deposit_pct > 0) {
+    } else if (s.payment_choice ? s.payment_choice.deposit_cents >= 50 : s.deposit_pct > 0) {
       try { const inv = await createInvoice(s, { kind: "deposit" }); depositUrl = billing.invoiceUrl(inv); }
       catch (e) { console.warn("Acompte devis :", e.message); }
     }

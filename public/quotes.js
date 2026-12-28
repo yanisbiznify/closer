@@ -105,6 +105,7 @@
     callout: { label: "Encadré important", hint: "Ce qui n'est pas inclus, une précision" },
     cards: { label: "Cartes à puces", hint: "2 ou 3 cartes côte à côte" },
     table: { label: "Tableau", hint: "Scénarios, comparatif" },
+    payment: { label: "Options de paiement", hint: "Le client choisit en cliquant (1, 2 ou 3 fois…), l'acompte se met à jour" },
     text: { label: "Texte", hint: "Un titre et un paragraphe" },
     pagebreak: { label: "Saut de page (PDF)", hint: "" },
   };
@@ -124,6 +125,9 @@
       cards: () => A("items", "Cartes : un titre, puis une puce par ligne commençant par « - ». Une ligne vide entre deux cartes.", (d.items || []).map((x) => `${x.title}\n${String(x.bullets || "").split("\n").filter(Boolean).map((b) => "- " + b).join("\n")}`).join("\n\n"), "Ce qu'il faut de votre côté\n- Répondre vite aux appels", 6),
       table: () => `${F("title", "Titre", d.title)}${A("intro", "Introduction", d.intro, "", 2)}${A("rows", "Lignes : la 1re est l'en-tête, colonnes séparées par |", d.rows, "Scénario | Coût / clic | Demandes\nPrudent | 4 € | environ 8", 4)}${A("note", "Note sous le tableau", d.note, "", 2)}`,
       text: () => `${F("title", "Titre", d.title)}${A("text", "Texte", d.text, "", 4)}`,
+      payment: () => `${F("title", "Titre", d.title, "Choisissez votre paiement")}${A("intro", "Phrase d'introduction (facultatif)", d.intro, "Vous choisissez en combien de fois vous payez, sans frais.", 2)}
+        ${A("items", "Options (2 à 4) : « Titre | acompte à la signature » (en % du total ou en €), puis une puce par ligne commençant par « - ». Une ligne vide entre deux options.", (d.items || []).map((x) => `${x.title}${x.deposit ? " | " + x.deposit : ""}\n${String(x.bullets || "").split("\n").filter(Boolean).map((b) => "- " + b).join("\n")}`).join("\n\n"), "Option 1 · En 1 fois | 100 %\n- Tout réglé à la signature\n\nOption 2 · En 2 fois sans frais | 50 %\n- 50 % à la signature\n- 50 % à la livraison\n\nOption 3 · En 3 fois sans frais | 299 €\n- 299 € à la signature", 9)}
+        <p class="small muted" style="margin:0">Sur le devis, le client clique sur une option : la ligne « Acompte à la signature » se met à jour, et son choix est enregistré avec sa signature. La facture d'acompte suit l'option choisie (laisse l'acompte en % à 0).</p>`,
       pagebreak: () => `<p class="small muted" style="margin:0">Le contenu suivant commence sur une nouvelle page du PDF.</p>`,
     }[bl.type]();
     return `<div class="qb" data-i="${i}"><div class="qb-h"><b>${BLOCKS[bl.type].label}</b><span class="qb-tools"><button type="button" class="btn quiet sm" data-mv="-1" aria-label="Monter">↑</button><button type="button" class="btn quiet sm" data-mv="1" aria-label="Descendre">↓</button><button type="button" class="btn quiet sm" data-rm aria-label="Retirer">Retirer</button></span></div><div class="qb-b">${body}</div></div>`;
@@ -138,6 +142,7 @@
       case "callout": return { title: g("title"), lead: g("lead"), bullets: g("bullets") };
       case "cards": return { items: String(g("items")).split(/\n\s*\n/).map((chunk) => { const ls = chunk.split("\n").map((l) => l.trim()).filter(Boolean); return { title: (ls[0] || "").replace(/^-\s*/, ""), bullets: ls.slice(1).map((l) => l.replace(/^-\s*/, "")).join("\n") }; }).filter((x) => x.title).slice(0, 3) };
       case "table": return { title: g("title"), intro: g("intro"), rows: g("rows"), note: g("note") };
+      case "payment": return { title: g("title"), intro: g("intro"), items: String(g("items")).split(/\n\s*\n/).map((chunk) => { const ls = chunk.split("\n").map((l) => l.trim()).filter(Boolean); const [title, deposit] = (ls[0] || "").replace(/^-\s*/, "").split("|").map((x) => x.trim()); return { title: title || "", deposit: deposit || "", bullets: ls.slice(1).map((l) => l.replace(/^-\s*/, "")).join("\n") }; }).filter((x) => x.title).slice(0, 4) };
       default: return {};
     }
   }
