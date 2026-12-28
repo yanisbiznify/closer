@@ -78,12 +78,12 @@ function block(bl, ctx) {
       return `<section class="q-sec q-pay" id="q-pay">${d.title ? `<h3 class="q-h">${esc(d.title)}</h3>` : ""}${d.intro ? `<p class="q-p">${rich(d.intro)}</p>` : ""}
         <div class="q-opts q-n${it.length}" role="radiogroup" aria-label="${esc(d.title || "Option de paiement")}">${it.map((x, i) => {
           const dep = depositCents(x.deposit, ctx.total), on = ch === i;
-          return `<label class="q-opt${on ? " on" : ""}${ch != null && !on ? " off" : ""}"><input type="radio" name="q-pay" value="${i}" data-dep="${dep}" data-label="${esc(x.title)}"${on ? " checked" : ""}${ctx.interactive ? "" : " disabled"}>
+          return `<label class="q-opt${on ? " on" : ""}${ch != null && !on ? " off" : ""}"><input type="radio" name="q-pay" value="${i}" data-dep="${dep}" data-label="${esc(x.title)}" data-details="${esc(lines(x.bullets).join(" · "))}"${on ? " checked" : ""}${ctx.interactive ? "" : " disabled"}>
             <span class="q-opt-h"><span class="q-radio" aria-hidden="true"></span><b>${esc(x.title)}</b>${on && ch != null && !ctx.interactive ? `<em>Option choisie</em>` : ""}</span>
             ${lines(x.bullets).length ? `<ul>${lines(x.bullets).map((l) => `<li>${rich(l)}</li>`).join("")}</ul>` : ""}
-            <span class="q-opt-dep">Acompte à la signature : <b>${dep ? money(dep) : "rien"}</b></span></label>`;
+            ${dep ? `<span class="q-opt-dep">À régler à la signature : <b>${money(dep)}</b></span>` : ""}</label>`;
         }).join("")}</div>
-        ${ctx.interactive ? `<p class="q-note">Cliquez sur l'option qui vous convient : l'acompte à la signature se met à jour.</p>` : ""}</section>`;
+        ${ctx.interactive ? `<p class="q-note">Cliquez sur l'option qui vous convient : elle s'inscrit dans votre bon pour accord.</p>` : ""}</section>`;
     }
     case "pagebreak": return ctx.pdf ? `<div class="q-break"></div>` : "";
     default: return "";
@@ -114,7 +114,7 @@ function render(qt, b, opt = {}) {
     ...(qt.total_rows || []).filter((r) => r && r.label).map((r) => [esc(r.label), esc(r.value)]),
     vatRate ? ["Total HT", money(qt.subtotal_cents)] : null,
     ["TVA", vatRate ? `${String(vatRate).replace(".", ",")} % · ${money(qt.vat_cents)}` : "non applicable"],
-    payBl ? ["Acompte à la signature", choice ? money(choice.deposit_cents) : `<span id="q-dep">Selon l'option choisie</span>`]
+    payBl ? ["Paiement", choice ? esc(choice.title) : `<span id="q-dep">Selon l'option choisie</span>`]
       : qt.deposit_pct ? [`Acompte à la signature (${qt.deposit_pct} %)`, money(depositCents)] : null,
   ].filter(Boolean);
   const signed = qt.status === "signe";

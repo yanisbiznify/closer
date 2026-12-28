@@ -410,10 +410,10 @@ ${canSign ? `<script>
   var f=document.getElementById("sg-form"),err=document.getElementById("sg-err"),go=document.getElementById("sg-go");
   var opts=document.querySelectorAll('input[name="q-pay"]'),dep=document.getElementById("q-dep"),sgd=document.getElementById("sg-dep");
   function eur(c){return(c/100).toLocaleString("fr-FR",{style:"currency",currency:"EUR"}).replace(/\u202f/g,"\u00a0")}
-  function pick(){var x=document.querySelector('input[name="q-pay"]:checked');if(!x)return null;var c=Number(x.getAttribute("data-dep"))||0,l=x.getAttribute("data-label");
+  function pick(){var x=document.querySelector('input[name="q-pay"]:checked');if(!x)return null;var c=Number(x.getAttribute("data-dep"))||0,l=x.getAttribute("data-label"),dt=x.getAttribute("data-details")||"";
     opts.forEach(function(o){o.closest(".q-opt").classList.toggle("on",o.checked)});
-    if(dep)dep.textContent=c?eur(c):"Aucun";
-    if(sgd)sgd.textContent=", avec l\u2019option \u00ab "+l+" \u00bb"+(c?" : "+eur(c)+" \u00e0 r\u00e9gler \u00e0 la signature":"");
+    if(dep)dep.textContent=l;
+    if(sgd)sgd.textContent=", avec l\u2019option \u00ab "+l+" \u00bb"+(dt?" ("+dt+")":"");
     return Number(x.value)}
   opts.forEach(function(o){o.addEventListener("change",function(){pick();err.textContent=""})});
   f.addEventListener("submit",async function(e){e.preventDefault();err.textContent="";
